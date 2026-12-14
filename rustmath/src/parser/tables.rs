@@ -1,4 +1,4 @@
-use crate::mathlist::AtomType;
+use crate::mathlist::{AccentKind, AtomType};
 
 mod generated;
 
@@ -50,4 +50,18 @@ impl CharClassification {
 pub fn command_to_char(cmd: &str) -> Option<char> {
     let lookup = generated::CHAR_COMMANDS.binary_search_by_key(&cmd, |(cmd, _)| cmd);
     lookup.map(|idx| generated::CHAR_COMMANDS[idx].1).ok()
+}
+
+pub fn accent_command(cmd: &str) -> Option<(char, AccentKind)> {
+    let cmd = match cmd {
+        "mathring" => "ocirc",
+        "overline" => "wideoverbar",
+        "underline" => "mathunderbar",
+        _ => cmd,
+    };
+    let index = generated::ACCENT_COMMANDS
+        .binary_search_by_key(&cmd, |(name, _, _)| *name)
+        .ok()?;
+    let (_, mark, kind) = generated::ACCENT_COMMANDS[index];
+    Some((mark, kind))
 }

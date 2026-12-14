@@ -15,6 +15,9 @@ Try it live at https://mirkootter.github.io/math-demo
 By default, the generated images include the source as metadata. This leads to slightly larger
 image files, but they can be edited: Just drag&drop them into the web demo.
 
+Accents accept both Unicode (`ä`) and TeX commands such as `\ddot{a}`, `\hat{x}^2`,
+`\widehat{abc}`, `\underline{x+y}`, and `\overbrace{x+y}^{n}`.
+
 To run the demo locally with stable Rust and [Trunk](https://trunkrs.dev/):
 
 ```sh

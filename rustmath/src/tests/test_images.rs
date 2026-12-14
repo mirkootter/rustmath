@@ -53,3 +53,16 @@ fn test_images() {
     test_png_image(include_bytes!("../../../ci/test-images/parse_error.png"));
     test_png_image(include_bytes!("../../../ci/test-images/stokes.png"));
 }
+
+#[test]
+fn png_accent_spellings_share_pixels_and_keep_their_source() {
+    let expected = crate::render_string("ä").unwrap();
+    for source in ["ä", "a\u{0308}", r"\ddot{a}"] {
+        assert_eq!(crate::render_string(source).unwrap(), expected);
+        let png = crate::encode_png(source, true).unwrap();
+        assert_eq!(
+            crate::get_source_from_metadata(&png).as_deref(),
+            Some(source)
+        );
+    }
+}

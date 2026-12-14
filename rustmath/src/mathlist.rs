@@ -3,6 +3,17 @@ use common::Family;
 
 mod layout_helper;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccentKind {
+    Above,
+    WideAbove,
+    Below,
+    WideBelow,
+    Overlay,
+    OverDecoration,
+    UnderDecoration,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Style {
     SuperScriptCramped,
@@ -181,6 +192,12 @@ pub enum Field<Glyph: common::Glyph> {
     Fallback(Color),
     MathList(Option<Delimiter>, MathList<Glyph>, Option<Delimiter>),
     Fraction(Box<Self>, Box<Self>),
+    Accent {
+        kind: AccentKind,
+        mark: char,
+        base: Box<Self>,
+        annotation: Option<Box<Self>>,
+    },
     Layout {
         translation: crate::layout::Node<Glyph>,
         italic_correction: f32,
@@ -190,6 +207,39 @@ pub enum Field<Glyph: common::Glyph> {
 impl<G: common::Glyph> Field<G> {
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Empty)
+    }
+
+    pub(crate) fn with_accent(self, mark: char, kind: AccentKind) -> Self {
+        Self::Accent {
+            kind,
+            mark,
+            base: Box::new(self),
+            annotation: None,
+        }
+    }
+
+    pub(crate) fn grouped_atom_type(&self) -> Option<AtomType> {
+        if let Self::MathList(None, MathList(nodes), None) = self {
+            if let [Node::Atom(atom)] = nodes.as_slice() {
+                return Some(atom.atom_type.clone());
+            }
+        }
+        None
+    }
+
+    fn remove_letter_dot(&mut self) {
+        match self {
+            Self::Symbol(_, ch @ '𝑖') => *ch = '𝚤',
+            Self::Symbol(_, ch @ '𝑗') => *ch = '𝚥',
+            Self::MathList(None, MathList(nodes), None) => {
+                if let [Node::Atom(atom)] = nodes.as_mut_slice() {
+                    if atom.subscript.is_empty() && atom.superscript.is_empty() {
+                        atom.nucleus.remove_letter_dot();
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -456,6 +506,36 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                 *self = Field::Layout {
                     translation,
                     italic_correction: 0.0,
+                };
+            }
+            Field::Accent {
+                kind,
+                mark,
+                base,
+                annotation,
+            } => {
+                if matches!(kind, AccentKind::Above | AccentKind::WideAbove) {
+                    base.remove_letter_dot();
+                }
+
+                base.translate(backend, size, style.to_cramped(), big, has_subscript, true);
+                let (base, italic_correction) = base
+                    .take_translation()
+                    .unwrap_or_else(|| (crate::layout::Node::Glue(0.0), 0.0));
+                let annotation = annotation.as_mut().and_then(|label| {
+                    let label_style = match kind {
+                        AccentKind::UnderDecoration => style.to_subscript(),
+                        _ => style.to_superscript(),
+                    };
+                    label.translate(backend, size, label_style, false, false, true);
+                    label.take_translation().map(|(node, _)| node)
+                });
+                let font = backend.get_font(Family::Italic);
+                let translation =
+                    base.with_accent(font, size, style.into(), (*mark, *kind), annotation);
+                *self = Field::Layout {
+                    translation,
+                    italic_correction,
                 };
             }
             Field::Fraction(num, denom) => {

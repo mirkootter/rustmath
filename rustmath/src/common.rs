@@ -38,6 +38,13 @@ pub trait FontBackend {
     fn get_font(&self, family: Family) -> &dyn Font<Self::Glyph>;
 }
 
+pub struct InkBounds {
+    pub left: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub top: f32,
+}
+
 pub trait Font<G: Glyph> {
     fn get_fallback_glyph(&self, size: f32, style: FontStyle) -> G;
     fn get_glyph(&self, ch: char, size: f32, style: FontStyle) -> Option<G>;
@@ -56,6 +63,9 @@ pub trait Font<G: Glyph> {
         style: FontStyle,
         min_width: f32,
     ) -> Option<G>;
+    fn get_widest_glyph(&self, _ch: char, _size: f32, _style: FontStyle) -> Option<G> {
+        None
+    }
     fn get_glyph_minheight(
         &self,
         ch: char,
@@ -75,6 +85,23 @@ pub trait Font<G: Glyph> {
         size: f32,
         style: FontStyle,
     ) -> Option<Construction<G>>;
+
+    fn glyph_ink_bounds(&self, glyph: &G, _size: f32, _style: FontStyle) -> InkBounds {
+        InkBounds {
+            left: 0.0,
+            right: glyph.advance(),
+            bottom: -glyph.depth(),
+            top: glyph.height(),
+        }
+    }
+
+    fn top_accent_attachment(&self, _glyph: &G, _size: f32, _style: FontStyle) -> Option<f32> {
+        None
+    }
+
+    fn accent_base_height(&self, _size: f32, _style: FontStyle) -> Option<f32> {
+        None
+    }
 
     fn calculate_script_params(
         &self,

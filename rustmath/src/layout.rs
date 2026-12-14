@@ -1,5 +1,7 @@
 use crate::common::{self, Color, Construction, Font, FontStyle};
 
+mod accent;
+
 pub enum Node<Glyph: common::Glyph> {
     Glue(f32),
     Glyph {
@@ -18,6 +20,13 @@ pub enum Node<Glyph: common::Glyph> {
         depth: f32,
         advance: f32,
     },
+    Positioned {
+        children: Vec<(f32, f32, Self)>,
+        height: f32,
+        depth: f32,
+        advance: f32,
+        accent_attachment: f32,
+    },
     Rule {
         height: f32,
         depth: f32,
@@ -31,9 +40,10 @@ impl<Glyph: common::Glyph> Node<Glyph> {
             Node::Glue(h) if vertical_mode => *h,
             Node::Glue(_) => 0.0,
             Node::Glyph { glyph, .. } => glyph.height(),
-            Node::HBox { height, .. } | Node::VBox { height, .. } | Node::Rule { height, .. } => {
-                *height
-            }
+            Node::HBox { height, .. }
+            | Node::VBox { height, .. }
+            | Node::Positioned { height, .. }
+            | Node::Rule { height, .. } => *height,
         }
     }
 
@@ -41,9 +51,10 @@ impl<Glyph: common::Glyph> Node<Glyph> {
         match self {
             Node::Glue(_) => 0.0,
             Node::Glyph { glyph, .. } => glyph.depth(),
-            Node::HBox { depth, .. } | Node::VBox { depth, .. } | Node::Rule { depth, .. } => {
-                *depth
-            }
+            Node::HBox { depth, .. }
+            | Node::VBox { depth, .. }
+            | Node::Positioned { depth, .. }
+            | Node::Rule { depth, .. } => *depth,
         }
     }
 
@@ -54,6 +65,7 @@ impl<Glyph: common::Glyph> Node<Glyph> {
             Node::Glyph { glyph, .. } => glyph.advance(),
             Node::HBox { advance, .. }
             | Node::VBox { advance, .. }
+            | Node::Positioned { advance, .. }
             | Node::Rule { advance, .. } => *advance,
         }
     }
@@ -161,9 +173,20 @@ impl<Glyph: common::Glyph> Node<Glyph> {
             return Some(Self::Glyph { glyph, color });
         }
 
-        let construction = font.get_glyph_hor_construction(ch, size, style)?;
-        let children = Self::children_from_construction(construction, min_width, color, None);
-        Some(Self::new_hbox(children))
+        if let Some(construction) = font.get_glyph_hor_construction(ch, size, style) {
+            let can_grow = construction
+                .parts
+                .iter()
+                .any(|part| part.is_extender && part.size > construction.min_overlap);
+            if can_grow || construction.size_bounds(0).1 >= min_width {
+                let children =
+                    Self::children_from_construction(construction, min_width, color, None);
+                return Some(Self::new_hbox(children));
+            }
+        }
+
+        let glyph = font.get_widest_glyph(ch, size, style)?;
+        Some(Self::Glyph { glyph, color })
     }
 
     pub fn new_extended_glyph_vert(
@@ -223,6 +246,11 @@ impl<Glyph: common::Glyph> Node<Glyph> {
                     }
                     child.render(renderer, x0 + hshift, y);
                     y += child.height(true);
+                }
+            }
+            Node::Positioned { children, .. } => {
+                for (x, y, child) in children {
+                    child.render(renderer, x0 + x, y0 + y);
                 }
             }
             Node::Rule {

@@ -147,6 +147,7 @@ struct MathTableRow<'a> {
     ch: char,
     command: &'a str,
     math_class: MathClass,
+    tex_class: &'a str,
     #[allow(dead_code)]
     descr: &'a str,
 }
@@ -174,9 +175,6 @@ impl<'a> MathTableRow<'a> {
             )
         };
 
-        let parse_classify =
-            nom::combinator::map(parse_command(), |cmd| MathClass::from_command(cmd));
-
         let parse_main_command = nom::sequence::delimited(
             nom::bytes::complete::tag("{"),
             parse_command(),
@@ -185,7 +183,7 @@ impl<'a> MathTableRow<'a> {
 
         let parse_classify = nom::sequence::delimited(
             nom::bytes::complete::tag("{"),
-            parse_classify,
+            parse_command(),
             nom::bytes::complete::tag("}"),
         );
 
@@ -204,14 +202,34 @@ impl<'a> MathTableRow<'a> {
         );
 
         let parse_result: IResult<_, _> = parser.parse(src);
-        let (_, ch, command, math_class, descr) = parse_result.unwrap().1;
+        let (_, ch, command, tex_class, descr) = parse_result.unwrap().1;
 
         Self {
             ch,
             command,
-            math_class,
+            math_class: MathClass::from_command(tex_class),
+            tex_class,
             descr,
         }
+    }
+
+    fn accent_kind(&self) -> Option<&'static str> {
+        Some(match self.tex_class {
+            // U+20D2 is listed as a mathaccent, but its mark overlays the base.
+            "mathaccent"
+                if unicode_normalization::char::canonical_combining_class(self.ch) == 1 =>
+            {
+                "Overlay"
+            }
+            "mathaccent" => "Above",
+            "mathaccentwide" => "WideAbove",
+            "mathbotaccent" => "Below",
+            "mathbotaccentwide" => "WideBelow",
+            "mathaccentoverlay" => "Overlay",
+            "mathover" => "OverDecoration",
+            "mathunder" => "UnderDecoration",
+            _ => return None,
+        })
     }
 }
 
@@ -221,6 +239,7 @@ mod data {
     pub struct Data {
         m: rangemap::RangeInclusiveMap<u32, super::MathClass>,
         commands: BTreeMap<String, char>,
+        accents: BTreeMap<String, (char, &'static str)>,
     }
 
     impl Data {
@@ -228,6 +247,7 @@ mod data {
             let mut result = Data {
                 m: Default::default(),
                 commands: Default::default(),
+                accents: Default::default(),
             };
             result.m.insert(0..=u32::MAX, super::MathClass::Ignore);
             result
@@ -250,11 +270,15 @@ mod data {
             }
         }
 
-        pub fn add_command(&mut self, cmd: String, ch: char, math_class: super::MathClass) {
-            self.commands.insert(cmd, ch);
+        pub fn add_command(&mut self, row: super::MathTableRow<'_>) {
+            if let Some(kind) = row.accent_kind() {
+                self.accents.insert(row.command.to_owned(), (row.ch, kind));
+            } else {
+                self.commands.insert(row.command.to_owned(), row.ch);
+            }
 
-            let ch = ch as u32;
-            self.m.insert(ch..=ch, math_class);
+            let ch = row.ch as u32;
+            self.m.insert(ch..=ch, row.math_class);
         }
 
         pub fn print_classification(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
@@ -311,6 +335,24 @@ mod data {
             }
             writeln!(out, "];")
         }
+
+        pub fn print_accents(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+            writeln!(
+                out,
+                "pub static ACCENT_COMMANDS: [(&str, char, AccentKind); {}] = [",
+                self.accents.len()
+            )?;
+            for (cmd, (ch, kind)) in &self.accents {
+                writeln!(
+                    out,
+                    "    (\"{}\", '{}', AccentKind::{}),",
+                    cmd.escape_debug(),
+                    ch.escape_debug(),
+                    kind
+                )?;
+            }
+            writeln!(out, "];")
+        }
     }
 }
 
@@ -332,7 +374,7 @@ fn parse_math_table_tex(d: &mut data::Data) {
         .map(MathTableRow::parse);
 
     for row in entries {
-        d.add_command(row.command.to_owned(), row.ch, row.math_class);
+        d.add_command(row);
     }
 }
 
@@ -346,11 +388,14 @@ fn generate() -> Result<String, core::fmt::Error> {
     let mut generated = String::new();
 
     writeln!(&mut generated, "use super::CharClassification;")?;
+    writeln!(&mut generated, "use crate::mathlist::AccentKind;")?;
     writeln!(&mut generated)?;
 
     d.print_classification(&mut generated)?;
     writeln!(&mut generated)?;
     d.print_commands(&mut generated)?;
+    writeln!(&mut generated)?;
+    d.print_accents(&mut generated)?;
 
     Ok(generated)
 }

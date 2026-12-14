@@ -1,6 +1,6 @@
 use crate::{
     common::Color,
-    mathlist::{Atom, AtomType, Delimiter, Field, MathList},
+    mathlist::{AccentKind, Atom, AtomType, Delimiter, Field, MathList},
 };
 use nom::{
     character::complete,
@@ -8,6 +8,7 @@ use nom::{
     Parser,
 };
 use std::marker::PhantomData;
+use unicode_normalization::{char::canonical_combining_class, UnicodeNormalization};
 
 use self::error::{make_recoverable_error, ErrorKind};
 
@@ -33,6 +34,35 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
     }
 
     fn handle_char(ch: char) -> (AtomType, Field<Glyph>) {
+        if !ch.is_ascii() && ch.is_alphabetic() {
+            // Decompose letters with supported marks, not mathematical operators
+            // such as ≠, which already have their own glyph and spacing class.
+            let mut decomposed = std::iter::once(ch).nfd();
+            let base = decomposed.next().unwrap();
+            let marks: Option<Vec<_>> = decomposed
+                .map(|mark| Self::combining_accent(mark).map(|kind| (mark, kind)))
+                .collect();
+            if let Some(marks) = marks.filter(|marks| !marks.is_empty() && base.is_alphabetic()) {
+                let (atom_type, base) = Self::handle_symbol(base);
+                let field = marks
+                    .into_iter()
+                    .fold(base, |base, (mark, kind)| base.with_accent(mark, kind));
+                return (atom_type, field);
+            }
+        }
+        Self::handle_symbol(ch)
+    }
+
+    fn combining_accent(mark: char) -> Option<AccentKind> {
+        Some(match canonical_combining_class(mark) {
+            1 => AccentKind::Overlay,
+            202 | 218 | 220 | 222 | 233 | 240 => AccentKind::Below,
+            214 | 216 | 228 | 230 | 232 | 234 => AccentKind::Above,
+            _ => return None,
+        })
+    }
+
+    fn handle_symbol(ch: char) -> (AtomType, Field<Glyph>) {
         // HACK: Map chars to their math equivalent
         let ch = match ch {
             '-' => '−',
@@ -139,7 +169,9 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
             Command::SingleChar(ch) => ch.encode_utf8(&mut buf),
         };
 
-        let result = if with_args {
+        let result = if let Some((mark, kind)) = tables::accent_command(cmd) {
+            Self::parse_accent(src, mark, kind)
+        } else if with_args {
             Self::handle_command(cmd, src)
         } else {
             Self::handle_command(cmd, "").map(|(_, result)| (src, result))
@@ -151,7 +183,65 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         })
     }
 
+    fn parse_accent(
+        src: &str,
+        mark: char,
+        kind: AccentKind,
+    ) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+        let (src, ()) = Self::whitespace(src)?;
+        if Self::missing_accent_base(src) {
+            return make_recoverable_error(src, ErrorKind::MissingAccentBase);
+        }
+
+        let (remaining, (atom_type, base)) = Self::primary_field(src, false)?;
+        let atom_type = if kind == AccentKind::Overlay {
+            base.grouped_atom_type().unwrap_or(atom_type)
+        } else {
+            AtomType::Ord
+        };
+        Ok((remaining, (atom_type, base.with_accent(mark, kind))))
+    }
+
+    fn missing_accent_base(src: &str) -> bool {
+        src.is_empty()
+            || src.starts_with(['}', '_', '^'])
+            || src
+                .strip_prefix("\\right")
+                .is_some_and(|rest| !rest.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+    }
+
+    fn postfix_accent(src: &str) -> Option<(&str, char, AccentKind)> {
+        let mark = src.chars().next()?;
+        if let Some(kind) = Self::combining_accent(mark) {
+            return Some((&src[mark.len_utf8()..], mark, kind));
+        }
+
+        // Older formulas used commands such as q\dot as combining glyphs.
+        // Keep them usable when there is no following operand for the command.
+        let name = src.strip_prefix('\\')?;
+        let (remaining, name) = complete::alpha1::<_, error::Error<_>>(name).ok()?;
+        let (mark, kind) = tables::accent_command(name)?;
+        let next = remaining.trim_start_matches(char::is_whitespace);
+        if matches!(
+            kind,
+            AccentKind::OverDecoration | AccentKind::UnderDecoration
+        ) || !Self::missing_accent_base(next)
+        {
+            return None;
+        }
+        Some((remaining, mark, kind))
+    }
+
     fn field(src: &str, with_args: bool) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+        let (mut remaining, (atom_type, mut base)) = Self::primary_field(src, with_args)?;
+        while let Some((rest, mark, kind)) = Self::postfix_accent(remaining) {
+            base = base.with_accent(mark, kind);
+            remaining = rest;
+        }
+        Ok((remaining, (atom_type, base)))
+    }
+
+    fn primary_field(src: &str, with_args: bool) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
         let (src, _) = Self::whitespace(src)?;
 
         let parse_command = |src| Self::parse_command(src, with_args);
@@ -180,7 +270,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
     }
 
     pub fn atom(src: &str) -> ParseResult<'_, Atom<Glyph>> {
-        let (src, (atom_type, nucleus)) = Self::field(src, true)?;
+        let (src, (atom_type, mut nucleus)) = Self::field(src, true)?;
         let (mut src, _) = Self::whitespace(src)?;
 
         let mut subscript = Field::Empty;
@@ -211,6 +301,20 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
 
             if !done_something {
                 break;
+            }
+        }
+
+        if let Field::Accent {
+            kind, annotation, ..
+        } = &mut nucleus
+        {
+            let label = match kind {
+                AccentKind::OverDecoration => Some(&mut superscript),
+                AccentKind::UnderDecoration => Some(&mut subscript),
+                _ => None,
+            };
+            if let Some(label) = label.filter(|label| !label.is_empty()) {
+                *annotation = Some(Box::new(std::mem::replace(label, Field::Empty)));
             }
         }
 

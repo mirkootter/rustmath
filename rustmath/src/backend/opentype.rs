@@ -1,7 +1,9 @@
 // Reexport ttf_parser
 pub use ttf_parser;
 
-use crate::common::{self, construction::ConstructionPart, Color, Construction, FontStyle};
+use crate::common::{
+    self, construction::ConstructionPart, Color, Construction, FontStyle, InkBounds,
+};
 use ttf_parser::{Face, GlyphId};
 
 pub trait OutlineBuilder<Path>: ttf_parser::OutlineBuilder + Default {
@@ -141,6 +143,16 @@ impl<'a, R: OpenTypeRenderer> Font<'a, R> {
         None
     }
 
+    fn horizontal_construction(&self, ch: char) -> Option<ttf_parser::math::GlyphConstruction<'a>> {
+        let glyph_id = self.face.glyph_index(ch)?;
+        self.face
+            .tables()
+            .math?
+            .variants?
+            .horizontal_constructions
+            .get(glyph_id)
+    }
+
     fn get_glyph_construction(
         &self,
         min_overlap: f32,
@@ -215,16 +227,22 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         style: FontStyle,
         min_width: f32,
     ) -> Option<Glyph<R>> {
-        let glyph_id = self.face.glyph_index(ch)?;
-        let construction = self
-            .face
-            .tables()
-            .math?
-            .variants?
-            .horizontal_constructions
-            .get(glyph_id)?;
+        let construction = self.horizontal_construction(ch)?;
         let size = self.size_for_style(size, style);
         self.get_glyph_minsize(construction, size, min_width)
+    }
+
+    fn get_widest_glyph(&self, ch: char, size: f32, style: FontStyle) -> Option<Glyph<R>> {
+        let variant = self
+            .horizontal_construction(ch)?
+            .variants
+            .into_iter()
+            .max_by_key(|variant| variant.advance_measurement)?;
+        Glyph::new_from_id(
+            &self.face,
+            variant.variant_glyph,
+            self.size_for_style(size, style),
+        )
     }
 
     fn get_glyph_minheight(
@@ -252,13 +270,17 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         size: f32,
         style: FontStyle,
     ) -> Option<common::Construction<Glyph<R>>> {
-        let glyph_id = self.face.glyph_index(ch)?;
         let variants = self.face.tables().math?.variants?;
         let min_overlap = variants.min_connector_overlap;
-        let construction = variants.horizontal_constructions.get(glyph_id)?;
+        let assembly = self.horizontal_construction(ch)?.assembly?;
         let size = self.size_for_style(size, style);
         let scale = size / 1000.0;
-        Some(self.get_glyph_construction(min_overlap as f32 * scale, construction.assembly?, size))
+        let mut construction =
+            self.get_glyph_construction(min_overlap as f32 * scale, assembly, size);
+        for part in &mut construction.parts {
+            part.glyph.advance = part.size;
+        }
+        Some(construction)
     }
 
     fn get_glyph_vert_construction(
@@ -274,6 +296,44 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         let size = self.size_for_style(size, style);
         let scale = size / 1000.0;
         Some(self.get_glyph_construction(min_overlap as f32 * scale, construction.assembly?, size))
+    }
+
+    fn glyph_ink_bounds(&self, glyph: &Glyph<R>, size: f32, style: FontStyle) -> InkBounds {
+        let scale = self.size_for_style(size, style) / 1000.0;
+        if let Some(bounds) = self.face.glyph_bounding_box(glyph.id) {
+            InkBounds {
+                left: f32::from(bounds.x_min) * scale,
+                right: f32::from(bounds.x_max) * scale,
+                bottom: f32::from(bounds.y_min) * scale,
+                top: f32::from(bounds.y_max) * scale,
+            }
+        } else {
+            InkBounds {
+                left: 0.0,
+                right: glyph.advance,
+                bottom: -glyph.depth,
+                top: glyph.height,
+            }
+        }
+    }
+
+    fn top_accent_attachment(&self, glyph: &Glyph<R>, size: f32, style: FontStyle) -> Option<f32> {
+        let attachment = self
+            .face
+            .tables()
+            .math?
+            .glyph_info?
+            .top_accent_attachments?
+            .get(glyph.id)?;
+        Some(f32::from(attachment.value) * self.size_for_style(size, style) / 1000.0)
+    }
+
+    fn accent_base_height(&self, size: f32, style: FontStyle) -> Option<f32> {
+        let constants = self.face.tables().math?.constants?;
+        Some(
+            f32::from(constants.accent_base_height().value) * self.size_for_style(size, style)
+                / 1000.0,
+        )
     }
 
     fn calculate_script_params(
