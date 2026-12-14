@@ -1,4 +1,4 @@
-use nom::IResult;
+use nom::{IResult, Parser};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Selector {
@@ -111,11 +111,11 @@ impl MathListEntry {
             })
         };
         let parse_range = nom::combinator::map(
-            nom::sequence::tuple((
+            (
                 parse_code_point(),
                 nom::bytes::complete::tag(".."),
                 parse_code_point(),
-            )),
+            ),
             |(start, _, stop)| Selector::Range(start, stop),
         );
 
@@ -127,13 +127,13 @@ impl MathListEntry {
         let parse_math_class =
             nom::combinator::map(nom::character::complete::anychar, MathClass::parse);
 
-        let mut parser = nom::sequence::tuple((
+        let mut parser = (
             parse_selector,
             nom::bytes::complete::tag(";"),
             parse_math_class,
-        ));
+        );
 
-        let parse_result: IResult<_, _> = parser(src);
+        let parse_result: IResult<_, _> = parser.parse(src);
         let (selector, _, math_class) = parse_result.unwrap().1;
 
         Self {
@@ -195,15 +195,15 @@ impl<'a> MathTableRow<'a> {
             nom::bytes::complete::tag("}"),
         );
 
-        let mut parser = nom::sequence::tuple((
+        let mut parser = (
             nom::bytes::complete::tag("\\UnicodeMathSymbol"),
             parse_code_point,
             parse_main_command,
             parse_classify,
             parse_text,
-        ));
+        );
 
-        let parse_result: IResult<_, _> = parser(src);
+        let parse_result: IResult<_, _> = parser.parse(src);
         let (_, ch, command, math_class, descr) = parse_result.unwrap().1;
 
         Self {

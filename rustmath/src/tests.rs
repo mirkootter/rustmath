@@ -1,4 +1,4 @@
 mod test_generated_sources;
 
-#[cfg(feature = "png")]
+#[cfg(all(feature = "png", feature = "embedded-font"))]
 mod test_images;

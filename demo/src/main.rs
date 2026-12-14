@@ -1,108 +1,102 @@
-#![allow(non_snake_case)]
-
-use base64::Engine;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dioxus::prelude::*;
 
 mod uploader;
 
 fn generate_image_url(src: &str, include_metadata: bool, png: bool) -> Option<String> {
-    let (prefix, encoded) = if png {
-        let image_data = rustmath::encode_png(src, include_metadata)?;
-        let prefix = "data:image/png;base64,";
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&image_data);
-
-        (prefix, encoded)
+    if png {
+        let data = rustmath::encode_png(src, include_metadata)?;
+        Some(format!("data:image/png;base64,{}", STANDARD.encode(data)))
     } else {
-        let image_data = rustmath::render_svg(src, include_metadata)?;
-        let prefix = "data:image/svg+xml;base64,";
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&image_data);
-
-        (prefix, encoded)
-    };
-
-    Some(prefix.to_string() + &encoded)
+        let data = rustmath::render_svg(src, include_metadata)?;
+        Some(format!(
+            "data:image/svg+xml;base64,{}",
+            STANDARD.encode(data)
+        ))
+    }
 }
 
 fn main() {
-    // launch the web app
-    dioxus_web::launch(App);
+    dioxus::launch(App);
 }
 
-fn App(cx: Scope) -> Element {
-    let src = use_state(cx, || None::<String>);
-    let include_metadata = use_state(cx, || true);
-    let render_png = use_state(cx, || true);
-
-    let uploader = uploader::use_uploader(cx, src);
-
-    let image_url = (*src.current()).as_ref().and_then(|src| {
-        generate_image_url(src, *include_metadata.current(), *render_png.current())
+#[component]
+fn App() -> Element {
+    let mut src = use_signal(|| None::<String>);
+    let mut include_metadata = use_signal(|| true);
+    let mut render_png = use_signal(|| true);
+    let mut dragging = use_signal(|| false);
+    let image_url = use_memo(move || {
+        let src = src.read();
+        generate_image_url(src.as_deref()?, include_metadata(), render_png())
     });
 
-    let input_value = match src.as_ref() {
-        Some(src) => src,
-        None => "",
-    };
-
-    cx.render(rsx! {
+    rsx! {
         div {
-            id: "rm-dropzone",
-            onmounted: move |cx| { uploader.mount(&cx.inner()); },
-        }
-        div {
-            id: "rm-app-container",
-            section {
-                class: "app",
-                h1 {
-                    "Demo"
+            id: "rm-app",
+            ondragover: move |event| {
+                event.prevent_default();
+                dragging.set(true);
+            },
+            ondragleave: move |_| dragging.set(false),
+            ondrop: move |event| {
+                event.prevent_default();
+                dragging.set(false);
+                let mut files = event.data_transfer().files();
+                if files.len() == 1 {
+                    spawn(uploader::load_source(files.remove(0), src));
                 }
-                input {
-                    "type": "text",
-                    value: input_value,
-                    oninput: move |event| {
-                        if event.data.value.is_empty() {
-                            src.set(None);
-                        } else {
-                            src.set(Some(event.data.value.clone()));
-                        }
-                    },
-                    placeholder: "Enter math code here"
-                }
+            },
+            div {
+                id: "rm-dropzone",
+                class: if dragging() { "active" },
             }
             div {
-                input {
-                    "type": "checkbox",
-                    "checked": "{include_metadata}",
-                    onclick: move |_| include_metadata.set(!include_metadata),
-                    id: "include_metadata"
+                id: "rm-app-container",
+                section {
+                    class: "app",
+                    h1 { "Demo" }
+                    input {
+                        r#type: "text",
+                        value: src.read().as_deref().unwrap_or_default(),
+                        oninput: move |event| {
+                            let value = event.value();
+                            src.set((!value.is_empty()).then_some(value));
+                        },
+                        placeholder: "Enter math code here",
+                    }
                 }
-                label {
-                    "for": "include_metadata",
-                    "Include source as metadata"
+                div {
+                    input {
+                        r#type: "checkbox",
+                        checked: include_metadata(),
+                        onchange: move |event| include_metadata.set(event.checked()),
+                        id: "include_metadata",
+                    }
+                    label {
+                        r#for: "include_metadata",
+                        "Include source as metadata"
+                    }
                 }
-            }
-            div {
-                input {
-                    "type": "checkbox",
-                    "checked": "{render_png}",
-                    onclick: move |_| render_png.set(!render_png),
-                    id: "render_png"
+                div {
+                    input {
+                        r#type: "checkbox",
+                        checked: render_png(),
+                        onchange: move |event| render_png.set(event.checked()),
+                        id: "render_png",
+                    }
+                    label {
+                        r#for: "render_png",
+                        "Render to PNG instead of SVG"
+                    }
                 }
-                label {
-                    "for": "render_png",
-                    "Render to PNG instead of SVG"
-                }
-            }
-            div {
-                class: "output",
-                if let Some(url) = &image_url {
-                    rsx! {
-                        img {
-                            src: "{url}"
-                        }
+                div {
+                    class: "output",
+                    if let Some(url) = image_url.read().as_ref() {
+                        img { src: "{url}" }
                     }
                 }
             }
         }
-    })
+    }
 }

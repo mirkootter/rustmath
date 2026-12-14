@@ -27,7 +27,7 @@ struct ParserImp<Glyph: crate::common::Glyph> {
 
 impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
     fn whitespace(src: &str) -> ParseResult<'_, ()> {
-        use nom::InputTakeAtPosition;
+        use nom::Input;
         let (src, _) = src.split_at_position_complete(|ch| !ch.is_whitespace())?;
         Ok((src, ()))
     }
@@ -102,7 +102,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
                 let (remaining, left) = Self::delimiter(remaining)?;
                 let (remaining, content) = Self::parse(remaining, Some("\\right"))?;
                 let (remaining, _) = Self::whitespace(remaining)?;
-                let (remaining, _) = nom::bytes::complete::tag("\\right")(remaining)?;
+                let (remaining, _) = nom::bytes::complete::tag("\\right").parse(remaining)?;
                 let (remaining, right) = Self::delimiter(remaining)?;
 
                 let field = Field::MathList(left, content, right);
@@ -130,7 +130,8 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
                 complete::alpha1.map(Command::Named),
                 complete::anychar.map(Command::SingleChar),
             )),
-        )(src)?;
+        )
+        .parse(src)?;
 
         let mut buf = [0; 4];
         let cmd = match cmd {
@@ -175,7 +176,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         let mut parser =
             nom::branch::alt((parse_group, parse_command, parse_broken_char, parse_char));
 
-        parser(src)
+        parser.parse(src)
     }
 
     pub fn atom(src: &str) -> ParseResult<'_, Atom<Glyph>> {
@@ -195,13 +196,13 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
 
         loop {
             let mut done_something = false;
-            if let Ok((remaining, script)) = parse_subscript(src) {
+            if let Ok((remaining, script)) = parse_subscript.parse(src) {
                 // TODO: Error in case of double subscript
                 subscript = script.1;
                 src = remaining;
                 done_something = true;
             }
-            if let Ok((remaining, script)) = parse_superscript(src) {
+            if let Ok((remaining, script)) = parse_superscript.parse(src) {
                 // TODO: Error in case of double superscript
                 superscript = script.1;
                 src = remaining;

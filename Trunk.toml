@@ -1,6 +1,8 @@
 [build]
 public_url = "/math-demo"
 target = "demo/index.html"
+dist = "demo/dist"
+locked = true
 
 [serve]
 addresses = ["127.0.0.1"]

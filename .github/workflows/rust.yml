@@ -15,20 +15,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v3
-    - uses: actions-rust-lang/setup-rust-toolchain@v1
+    - uses: actions/checkout@v7.0.1
+    - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
       with:
+        toolchain: stable
         target: wasm32-unknown-unknown
-    - uses: jetli/trunk-action@v0.4.0
+    - uses: jetli/trunk-action@v0.5.1
       with:
-        version: 'latest'
+        version: 'v0.22.2'
     - name: Test
-      run: cargo test
+      run: cargo test --workspace --locked
     - name: Build
       run: trunk build --release
     - name: setup ssh keys
       if: github.ref == 'refs/heads/main'
-      uses: webfactory/ssh-agent@v0.6.0
+      uses: webfactory/ssh-agent@v0.10.0
       with:
         ssh-private-key: ${{ secrets.DEMO_DEPLOY_KEY }}
     - name: deploy demo

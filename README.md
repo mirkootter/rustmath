@@ -6,14 +6,23 @@ Simple and lightweight math formular renderer.
 Features:
 * OpenType Math support
 * WASM compatible
-* Renders PNG files, optionally with source included as metadata
+* Renders PNG and SVG files, optionally with source included as metadata
 * Library, embeddable into any rust application
 
 ## WebDemo
 Try it live at https://mirkootter.github.io/math-demo
 
-By default, the generated PNG files include the source as metadata. This leads to slightly larger
+By default, the generated images include the source as metadata. This leads to slightly larger
 image files, but they can be edited: Just drag&drop them into the web demo.
+
+To run the demo locally with stable Rust and [Trunk](https://trunkrs.dev/):
+
+```sh
+rustup target add wasm32-unknown-unknown
+trunk serve
+```
+
+Open http://127.0.0.1:3000/math-demo/. Run `cargo test --workspace --locked` to test the workspace.
 
 ## Sample images
 **Note:** The following images are taken from the `ci/test-images` folder and are therefore tested
@@ -29,6 +38,6 @@ by the CI. Therefore, the CI ensures that they match the current version.
 
 ![](ci/test-images/gamma.png)
 
-![](ci/test-images/minimal-surface.png)
+![](ci/test-images/minimal_surface.png)
 
 ![](ci/test-images/stokes.png)

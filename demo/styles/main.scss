@@ -14,6 +14,11 @@ body {
     font-weight: 300;
 }
 
+#rm-app {
+    display: flow-root;
+    min-height: 100vh;
+}
+
 #rm-app-container {
     min-width: 230px;
     max-width: 550px;
@@ -21,8 +26,9 @@ body {
 }
 
 #rm-dropzone {
-    position: absolute;
-    z-index: -1;
+    position: fixed;
+    z-index: 1;
+    pointer-events: none;
     padding: 16px;
     display: flex;
     left: 0px;
@@ -36,7 +42,6 @@ body {
         flex-grow: 1;
         border: 3px dashed blue;
         background-color: #ced4e799;
-        z-index: 1000;
     }
 }
 

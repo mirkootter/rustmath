@@ -1,3 +1,5 @@
+use nom::Parser;
+
 pub fn write_escaped_string(s: &str, out: &mut impl core::fmt::Write) -> core::fmt::Result {
     for ch in s.chars() {
         let needs_escape = match ch {
@@ -31,7 +33,7 @@ pub fn parse_metadata<'a>(s: &'a str) -> Option<Vec<(&'a str, String)>> {
 type ParseResult<'a, T> = nom::IResult<&'a str, T>;
 
 fn whitespace(src: &str) -> ParseResult<'_, ()> {
-    use nom::InputTakeAtPosition;
+    use nom::Input;
     let (src, _) = src.split_at_position_complete(|ch| !ch.is_whitespace())?;
     Ok((src, ()))
 }
@@ -40,13 +42,15 @@ fn parse_attr<'a>(src: &'a str) -> ParseResult<'a, (&'a str, &'a str)> {
     let (src, ()) = whitespace(src)?;
     let (src, id) = nom::character::complete::alpha1(src)?;
     let (src, _) =
-        nom::sequence::delimited(whitespace, nom::character::complete::char('='), whitespace)(src)?;
+        nom::sequence::delimited(whitespace, nom::character::complete::char('='), whitespace)
+            .parse(src)?;
 
     let (src, value) = nom::sequence::delimited(
         nom::character::complete::char('"'),
         nom::bytes::complete::take_until("\""),
         nom::character::complete::char('"'),
-    )(src)?;
+    )
+    .parse(src)?;
 
     let (src, _) = whitespace(src)?;
 
@@ -54,7 +58,7 @@ fn parse_attr<'a>(src: &'a str) -> ParseResult<'a, (&'a str, &'a str)> {
 }
 
 fn skip_attrs(src: &str) -> ParseResult<'_, ()> {
-    nom::multi::fold_many0(parse_attr, || (), |_, _| ())(src)
+    nom::multi::fold_many0(parse_attr, || (), |_, _| ()).parse(src)
 }
 
 fn parse_escaped_string(src: &str) -> ParseResult<'_, String> {
@@ -77,12 +81,13 @@ fn parse_escaped_string(src: &str) -> ParseResult<'_, String> {
     nom::multi::fold_many0(parse_escaped_char, String::new, |mut result, ch| {
         result.push(ch);
         result
-    })(src)
+    })
+    .parse(src)
 }
 
 fn metadata_tag<'a>(src: &'a str) -> ParseResult<'a, (&'a str, String)> {
     let (src, _) =
-        nom::sequence::preceded(whitespace, nom::bytes::complete::tag("<metadata "))(src)?;
+        nom::sequence::preceded(whitespace, nom::bytes::complete::tag("<metadata ")).parse(src)?;
     let (src2, (key, value)) = parse_attr(src)?;
 
     if key != "id" {
@@ -90,19 +95,22 @@ fn metadata_tag<'a>(src: &'a str) -> ParseResult<'a, (&'a str, String)> {
         return Err(nom::Err::Error(err));
     }
 
-    let (src, _) = nom::sequence::preceded(whitespace, nom::bytes::complete::tag(">"))(src2)?;
+    let (src, _) =
+        nom::sequence::preceded(whitespace, nom::bytes::complete::tag(">")).parse(src2)?;
     let (src, content) = parse_escaped_string(src)?;
-    let (src, _) = nom::bytes::complete::tag("</metadata>")(src)?;
+    let (src, _) = nom::bytes::complete::tag("</metadata>").parse(src)?;
 
     Ok((src, (value, content)))
 }
 
 fn parse_metadata_imp<'a>(src: &'a str) -> ParseResult<'a, Vec<(&'a str, String)>> {
-    let (src, _) = nom::sequence::preceded(whitespace, nom::bytes::complete::tag("<svg "))(src)?;
+    let (src, _) =
+        nom::sequence::preceded(whitespace, nom::bytes::complete::tag("<svg ")).parse(src)?;
     let (src, ()) = skip_attrs(src)?;
-    let (src, _) = nom::sequence::preceded(whitespace, nom::bytes::complete::tag(">"))(src)?;
+    let (src, _) =
+        nom::sequence::preceded(whitespace, nom::bytes::complete::tag(">")).parse(src)?;
 
-    nom::multi::many0(metadata_tag)(src)
+    nom::multi::many0(metadata_tag).parse(src)
 }
 
 #[cfg(test)]

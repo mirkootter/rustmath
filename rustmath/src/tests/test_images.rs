@@ -1,8 +1,43 @@
+use std::io::Cursor;
+
+fn decode_png(data: &[u8]) -> (png::OutputInfo, Vec<u8>) {
+    let mut reader = png::Decoder::new(Cursor::new(data)).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    pixels.truncate(info.buffer_size());
+    (info, pixels)
+}
+
 fn test_png_image(png: &[u8]) {
     let source = crate::get_source_from_png_metadata(png).unwrap();
     let encoded = crate::encode_png(&source, true).unwrap();
+    assert_eq!(
+        crate::get_source_from_png_metadata(&encoded).as_deref(),
+        Some(source.as_str()),
+    );
 
-    assert_eq!(png, &encoded);
+    // PNG encoder updates can change the compressed bytes without changing the image.
+    let (expected_info, expected_pixels) = decode_png(png);
+    let (actual_info, actual_pixels) = decode_png(&encoded);
+    assert_eq!(
+        (
+            expected_info.width,
+            expected_info.height,
+            expected_info.color_type,
+            expected_info.bit_depth
+        ),
+        (
+            actual_info.width,
+            actual_info.height,
+            actual_info.color_type,
+            actual_info.bit_depth
+        ),
+        "{source}",
+    );
+    assert!(
+        expected_pixels == actual_pixels,
+        "Rendered pixels differ for {source}"
+    );
 }
 
 #[test]

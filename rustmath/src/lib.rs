@@ -24,7 +24,7 @@ pub fn render_layout<R: backend::opentype::OpenTypeRenderer>(
     Some(canvas.finish())
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(all(feature = "tiny-skia", feature = "embedded-font"))]
 pub fn render_string(src: &str) -> Option<tiny_skia::Pixmap> {
     use backend::raster::TinySkiaRenderer;
 
@@ -36,7 +36,7 @@ pub fn render_string(src: &str) -> Option<tiny_skia::Pixmap> {
     render_layout(fb, node)
 }
 
-#[cfg(feature = "png")]
+#[cfg(all(feature = "png", feature = "embedded-font"))]
 pub fn encode_png(src: &str, include_meta_data: bool) -> Option<Vec<u8>> {
     let pixmap = render_string(src)?;
 
@@ -77,7 +77,7 @@ fn get_source_from_png_metadata(png: &[u8]) -> Option<String> {
         return None;
     }
 
-    let decoder = png::Decoder::new(png);
+    let decoder = png::Decoder::new(std::io::Cursor::new(png));
     let reader = decoder.read_info().ok()?;
 
     let mut source = None;
@@ -100,13 +100,13 @@ fn get_source_from_png_metadata(png: &[u8]) -> Option<String> {
     rustmath_source
 }
 
-#[cfg(feature = "png")]
+#[cfg(all(feature = "png", feature = "embedded-font"))]
 pub fn save_png(src: &str, include_meta_data: bool, filename: &str) {
     let data = encode_png(src, include_meta_data).unwrap();
     std::fs::write(filename, data).unwrap();
 }
 
-#[cfg(feature = "svg")]
+#[cfg(all(feature = "svg", feature = "embedded-font"))]
 pub fn render_svg(src: &str, include_meta_data: bool) -> Option<String> {
     use backend::svg::SvgRenderer;
 
