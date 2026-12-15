@@ -14,6 +14,13 @@ pub enum AccentKind {
     UnderDecoration,
 }
 
+#[derive(Clone, Copy)]
+pub enum LimitPlacement {
+    Display,
+    AboveBelow,
+    Side,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Style {
     SuperScriptCramped,
@@ -191,6 +198,10 @@ pub enum Field<Glyph: common::Glyph> {
     Symbol(Color, char),
     Fallback(Color),
     MathList(Option<Delimiter>, MathList<Glyph>, Option<Delimiter>),
+    Operator {
+        base: Box<Self>,
+        limits: LimitPlacement,
+    },
     Fraction(Box<Self>, Box<Self>),
     Radical {
         radicand: Box<Self>,
@@ -219,6 +230,28 @@ impl<G: common::Glyph> Field<G> {
             mark,
             base: Box::new(self),
             annotation: None,
+        }
+    }
+
+    pub(crate) fn set_limits(&mut self, placement: LimitPlacement) {
+        if let Self::Operator { limits, .. } = self {
+            *limits = placement;
+        } else {
+            let base = Box::new(std::mem::replace(self, Self::Empty));
+            *self = Self::Operator {
+                base,
+                limits: placement,
+            };
+        }
+    }
+
+    fn operator_limits(&self) -> LimitPlacement {
+        match self {
+            Self::Operator { limits, .. } => *limits,
+            Self::Accent { base, .. } => base.operator_limits(),
+            // unicode-math defaults the integral family to side-set limits.
+            Self::Symbol(_, '∫'..='∳' | '\u{2a0b}'..='\u{2a1c}') => LimitPlacement::Side,
+            _ => LimitPlacement::Display,
         }
     }
 
@@ -333,30 +366,40 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         // Translate the nucleus for all atoms which have not been translated yet
         for node in &mut list {
             let Node::Atom(atom) = node;
-            let big = match &atom.atom_type {
-                AtomType::Op if style > Style::Text => true,
-                _ => false,
-            };
+            let is_operator = matches!(atom.atom_type, AtomType::Op);
+            let big = is_operator && style > Style::Text;
+            let has_subscript = !atom.subscript.is_empty();
+            let stack_limits = is_operator
+                && (has_subscript || !atom.superscript.is_empty())
+                && match atom.nucleus.operator_limits() {
+                    LimitPlacement::Display => big,
+                    LimitPlacement::AboveBelow => true,
+                    LimitPlacement::Side => false,
+                };
 
             // TODO: Implement Rule 14 from the TeX-book
             // This means dealing with kerning, ligatures
 
-            // TODO: Determine if we need italic correction (See Rule 17)
-            let italic_correction = false;
-
-            atom.nucleus.translate(
-                backend,
-                size,
-                style,
-                big,
-                !atom.subscript.is_empty(),
-                italic_correction,
-            );
+            atom.nucleus
+                .translate(backend, size, style, big, has_subscript, stack_limits);
 
             atom.subscript
-                .translate(backend, size, style.to_subscript(), false, false, true);
+                .translate(backend, size, style.to_subscript(), false, false, false);
             atom.superscript
-                .translate(backend, size, style.to_superscript(), false, false, true);
+                .translate(backend, size, style.to_superscript(), false, false, false);
+
+            if stack_limits {
+                if let Some((base, italic_correction)) = atom.nucleus.take_translation() {
+                    let font = backend.get_font(Family::Italic);
+                    let params = font.calculate_limit_params(size, style.into());
+                    let lower = atom.subscript.take_translation().map(|(node, _)| node);
+                    let upper = atom.superscript.take_translation().map(|(node, _)| node);
+                    atom.nucleus = Field::Layout {
+                        translation: base.with_limits(lower, upper, italic_correction, &params),
+                        italic_correction: 0.0,
+                    };
+                }
+            }
         }
 
         let mut nodes = Vec::new();
@@ -444,16 +487,20 @@ impl<Glyph: common::Glyph> Field<Glyph> {
         style: Style,
         big: bool,
         has_subscript: bool,
-        _want_italic_correction: bool,
+        stack_limits: bool,
     ) {
         match self {
             Field::Symbol(color, ch) => {
                 let font = backend.get_font(Family::Italic);
 
-                let glyph = big
-                    .then_some(())
-                    .and_then(|_| font.get_larger_glyph(*ch, size, style.into(), !has_subscript))
-                    .or_else(|| font.get_glyph(*ch, size, style.into()));
+                let display_glyph = if big && stack_limits {
+                    font.get_display_operator(*ch, size, style.into())
+                } else if big {
+                    font.get_larger_glyph(*ch, size, style.into(), !has_subscript)
+                } else {
+                    None
+                };
+                let glyph = display_glyph.or_else(|| font.get_glyph(*ch, size, style.into()));
 
                 let (color, glyph) = if let Some(glyph) = glyph {
                     (*color, glyph)
@@ -516,6 +563,10 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                     italic_correction: 0.0,
                 };
             }
+            Field::Operator { base, .. } => {
+                base.translate(backend, size, style, big, has_subscript, stack_limits);
+                *self = std::mem::replace(base.as_mut(), Field::Empty);
+            }
             Field::Accent {
                 kind,
                 mark,
@@ -526,7 +577,14 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                     base.remove_letter_dot();
                 }
 
-                base.translate(backend, size, style.to_cramped(), big, has_subscript, true);
+                base.translate(
+                    backend,
+                    size,
+                    style.to_cramped(),
+                    big,
+                    has_subscript,
+                    stack_limits,
+                );
                 let (base, italic_correction) = base
                     .take_translation()
                     .unwrap_or_else(|| (crate::layout::Node::Glue(0.0), 0.0));
@@ -535,7 +593,7 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                         AccentKind::UnderDecoration => style.to_subscript(),
                         _ => style.to_superscript(),
                     };
-                    label.translate(backend, size, label_style, false, false, true);
+                    label.translate(backend, size, label_style, false, false, false);
                     label.take_translation().map(|(node, _)| node)
                 });
                 let font = backend.get_font(Family::Italic);
@@ -547,7 +605,7 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                 };
             }
             Field::Radical { radicand, degree } => {
-                radicand.translate(backend, size, style.to_cramped(), false, false, true);
+                radicand.translate(backend, size, style.to_cramped(), false, false, false);
                 let radicand = radicand.take_translation().map_or_else(
                     || crate::layout::Node::new_hbox(Vec::new()),
                     |(node, _)| node,
@@ -565,8 +623,8 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                 let mut children = Vec::new();
                 children.reserve_exact(3);
 
-                num.translate(backend, size, style.to_numerator(), false, false, true);
-                denom.translate(backend, size, style.to_denominator(), false, false, true);
+                num.translate(backend, size, style.to_numerator(), false, false, false);
+                denom.translate(backend, size, style.to_denominator(), false, false, false);
 
                 let num = num.take_translation();
                 let denom = denom.take_translation();

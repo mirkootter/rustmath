@@ -1,6 +1,6 @@
 use crate::{
     common::Color,
-    mathlist::{AccentKind, Atom, AtomType, Delimiter, Field, MathList},
+    mathlist::{AccentKind, Atom, AtomType, Delimiter, Field, LimitPlacement, MathList},
 };
 use nom::{
     character::complete,
@@ -146,7 +146,8 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
                 (remaining, (AtomType::Inner, field))
             }
             "mathop" => {
-                let (remaining, (_, field)) = Self::field(remaining, false)?;
+                let (remaining, (_, mut field)) = Self::field(remaining, false)?;
+                field.set_limits(LimitPlacement::Display);
                 (remaining, (AtomType::Op, field))
             }
             _ => return make_recoverable_error(remaining, ErrorKind::UnsupportedCommand),
@@ -306,10 +307,19 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         parser.parse(src)
     }
 
-    pub fn atom(src: &str) -> ParseResult<'_, Atom<Glyph>> {
-        let (src, (atom_type, mut nucleus)) = Self::field(src, true)?;
-        let (mut src, _) = Self::whitespace(src)?;
+    fn limit_modifier(src: &str) -> Option<(&str, LimitPlacement)> {
+        let (remaining, name) =
+            complete::alpha1::<_, error::Error<_>>(src.strip_prefix('\\')?).ok()?;
+        let placement = match name {
+            "limits" => LimitPlacement::AboveBelow,
+            "nolimits" => LimitPlacement::Side,
+            _ => return None,
+        };
+        Some((remaining, placement))
+    }
 
+    pub fn atom(src: &str) -> ParseResult<'_, Atom<Glyph>> {
+        let (mut src, (atom_type, mut nucleus)) = Self::field(src, true)?;
         let mut subscript = Field::Empty;
         let mut superscript = Field::Empty;
 
@@ -322,23 +332,27 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         });
 
         loop {
-            let mut done_something = false;
+            (src, ()) = Self::whitespace(src)?;
+            if matches!(atom_type, AtomType::Op) {
+                if let Some((remaining, placement)) = Self::limit_modifier(src) {
+                    nucleus.set_limits(placement);
+                    src = remaining;
+                    continue;
+                }
+            }
             if let Ok((remaining, script)) = parse_subscript.parse(src) {
                 // TODO: Error in case of double subscript
                 subscript = script.1;
                 src = remaining;
-                done_something = true;
+                continue;
             }
             if let Ok((remaining, script)) = parse_superscript.parse(src) {
                 // TODO: Error in case of double superscript
                 superscript = script.1;
                 src = remaining;
-                done_something = true;
+                continue;
             }
-
-            if !done_something {
-                break;
-            }
+            break;
         }
 
         if let Field::Accent {

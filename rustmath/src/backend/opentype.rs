@@ -197,21 +197,7 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         style: FontStyle,
         include_italic_correction: bool,
     ) -> Option<Glyph<R>> {
-        // TODO: Do not just get the second size, but the smallest
-        // glyph which is larger than `display_operator_min_height`
-
-        let glyph_id = self.face.glyph_index(ch)?;
-        let construction = self
-            .face
-            .tables()
-            .math?
-            .variants?
-            .vertical_constructions
-            .get(glyph_id)?;
-
-        let glyph_id = construction.variants.get(1)?.variant_glyph;
-
-        let mut glyph = Glyph::new_from_id(&self.face, glyph_id, self.size_for_style(size, style))?;
+        let mut glyph = self.get_display_operator(ch, size, style)?;
 
         // TODO: The following is an ugly hack and most likely not correct
         // For example, the small Integral symbol has the same property. Maybe we have
@@ -228,6 +214,16 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         }
 
         Some(glyph)
+    }
+
+    fn get_display_operator(&self, ch: char, size: f32, style: FontStyle) -> Option<Glyph<R>> {
+        // TODO: Choose the smallest variant that satisfies display_operator_min_height.
+        let variant = self.vertical_construction(ch)?.variants.get(1)?;
+        Glyph::new_from_id(
+            &self.face,
+            variant.variant_glyph,
+            self.size_for_style(size, style),
+        )
     }
 
     fn get_glyph_minwidth(
@@ -401,6 +397,23 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
 
         common::font_params::GeneralParams {
             axis_height: scale(&constants.axis_height()),
+        }
+    }
+
+    fn calculate_limit_params(
+        &self,
+        size: f32,
+        style: FontStyle,
+    ) -> common::font_params::LimitParams {
+        let constants = self.face.tables().math.unwrap().constants.unwrap();
+        let scale = self.size_for_style(size, style) / 1000.0;
+        common::font_params::LimitParams {
+            upper_gap_min: f32::from(constants.upper_limit_gap_min().value) * scale,
+            upper_baseline_rise_min: f32::from(constants.upper_limit_baseline_rise_min().value)
+                * scale,
+            lower_gap_min: f32::from(constants.lower_limit_gap_min().value) * scale,
+            lower_baseline_drop_min: f32::from(constants.lower_limit_baseline_drop_min().value)
+                * scale,
         }
     }
 

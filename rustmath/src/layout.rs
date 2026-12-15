@@ -1,6 +1,7 @@
 use crate::common::{self, Color, Construction, Font, FontStyle};
 
 mod accent;
+mod limits;
 mod radical;
 
 pub enum Node<Glyph: common::Glyph> {

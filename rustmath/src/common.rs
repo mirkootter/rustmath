@@ -56,6 +56,11 @@ pub trait Font<G: Glyph> {
         include_italic_correction: bool,
     ) -> Option<G>;
 
+    /// Select a display operator without adjusting its advance or italic correction for side scripts.
+    fn get_display_operator(&self, ch: char, size: f32, style: FontStyle) -> Option<G> {
+        self.get_larger_glyph(ch, size, style, true)
+    }
+
     fn get_glyph_minwidth(
         &self,
         ch: char,
@@ -119,6 +124,15 @@ pub trait Font<G: Glyph> {
         style: FontStyle,
         cramped: bool,
     ) -> font_params::GeneralParams;
+
+    fn calculate_limit_params(&self, size: f32, _style: FontStyle) -> font_params::LimitParams {
+        font_params::LimitParams {
+            upper_gap_min: size * 0.20,
+            upper_baseline_rise_min: size * 0.11,
+            lower_gap_min: size * 0.17,
+            lower_baseline_drop_min: size * 0.60,
+        }
+    }
 
     fn calculate_fraction_params(
         &self,
