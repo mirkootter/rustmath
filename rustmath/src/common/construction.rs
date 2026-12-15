@@ -100,6 +100,13 @@ impl<'a, G: Glyph> Iterator for SizedPartIterator<'a, G> {
 impl<'a, G: Glyph> ExactSizeIterator for PartIterator<'a, G> {}
 
 impl<G: Glyph> Construction<G> {
+    pub(crate) fn can_reach(&self, min_size: f32) -> bool {
+        self.parts
+            .iter()
+            .any(|part| part.is_extender && part.size > self.min_overlap)
+            || self.size_bounds(0).1 >= min_size
+    }
+
     pub fn iter_parts(&self, extenders: u32) -> PartIterator<'_, G> {
         PartIterator {
             iter: self.parts.iter(),

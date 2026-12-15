@@ -169,7 +169,9 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
             Command::SingleChar(ch) => ch.encode_utf8(&mut buf),
         };
 
-        let result = if let Some((mark, kind)) = tables::accent_command(cmd) {
+        let result = if cmd == "sqrt" {
+            Self::parse_radical(src)
+        } else if let Some((mark, kind)) = tables::accent_command(cmd) {
             Self::parse_accent(src, mark, kind)
         } else if with_args {
             Self::handle_command(cmd, src)
@@ -183,13 +185,48 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         })
     }
 
+    fn parse_radical(src: &str) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+        let (mut src, ()) = Self::whitespace(src)?;
+        let mut degree = None;
+        if let Some(index_src) = src.strip_prefix('[') {
+            let (remaining, index) = Self::parse(index_src, Some("]"))?;
+            let (remaining, ()) = Self::whitespace(remaining)?;
+            let (remaining, _) = complete::char(']')(remaining)?;
+            let (remaining, ()) = Self::whitespace(remaining)?;
+            src = remaining;
+            if !index.is_empty() {
+                degree = Some(index);
+            }
+        }
+
+        if Self::missing_operand(src) {
+            return make_recoverable_error(src, ErrorKind::MissingRadicand);
+        }
+
+        let (remaining, (_, radicand)) = if src.starts_with('{') {
+            Self::primary_field(src, false)?
+        } else {
+            Self::field(src, false)?
+        };
+        Ok((
+            remaining,
+            (
+                AtomType::Ord,
+                Field::Radical {
+                    radicand: Box::new(radicand),
+                    degree,
+                },
+            ),
+        ))
+    }
+
     fn parse_accent(
         src: &str,
         mark: char,
         kind: AccentKind,
     ) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
         let (src, ()) = Self::whitespace(src)?;
-        if Self::missing_accent_base(src) {
+        if Self::missing_operand(src) {
             return make_recoverable_error(src, ErrorKind::MissingAccentBase);
         }
 
@@ -202,7 +239,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         Ok((remaining, (atom_type, base.with_accent(mark, kind))))
     }
 
-    fn missing_accent_base(src: &str) -> bool {
+    fn missing_operand(src: &str) -> bool {
         src.is_empty()
             || src.starts_with(['}', '_', '^'])
             || src
@@ -225,7 +262,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         if matches!(
             kind,
             AccentKind::OverDecoration | AccentKind::UnderDecoration
-        ) || !Self::missing_accent_base(next)
+        ) || !Self::missing_operand(next)
         {
             return None;
         }

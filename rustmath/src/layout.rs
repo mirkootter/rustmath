@@ -1,6 +1,7 @@
 use crate::common::{self, Color, Construction, Font, FontStyle};
 
 mod accent;
+mod radical;
 
 pub enum Node<Glyph: common::Glyph> {
     Glue(f32),
@@ -174,11 +175,7 @@ impl<Glyph: common::Glyph> Node<Glyph> {
         }
 
         if let Some(construction) = font.get_glyph_hor_construction(ch, size, style) {
-            let can_grow = construction
-                .parts
-                .iter()
-                .any(|part| part.is_extender && part.size > construction.min_overlap);
-            if can_grow || construction.size_bounds(0).1 >= min_width {
+            if construction.can_reach(min_width) {
                 let children =
                     Self::children_from_construction(construction, min_width, color, None);
                 return Some(Self::new_hbox(children));

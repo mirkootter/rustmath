@@ -45,3 +45,13 @@ pub struct FractionParams {
     pub denominator: FractionPartParams,
     pub rule_thickness: f32,
 }
+
+pub struct RadicalParams {
+    pub gap: f32,
+    pub rule_thickness: f32,
+    pub extra_ascender: f32,
+    pub kern_before_degree: f32,
+    pub kern_after_degree: f32,
+    /// Fraction of the radical's height measured from its bottom.
+    pub degree_bottom_raise: f32,
+}

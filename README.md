@@ -17,6 +17,7 @@ image files, but they can be edited: Just drag&drop them into the web demo.
 
 Accents accept both Unicode (`ä`) and TeX commands such as `\ddot{a}`, `\hat{x}^2`,
 `\widehat{abc}`, `\underline{x+y}`, and `\overbrace{x+y}^{n}`.
+Use `\sqrt{x}` for a square root or `\sqrt[3]{x}` for an indexed root.
 
 To run the demo locally with stable Rust and [Trunk](https://trunkrs.dev/):
 

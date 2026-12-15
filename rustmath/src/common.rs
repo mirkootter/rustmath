@@ -73,6 +73,9 @@ pub trait Font<G: Glyph> {
         style: FontStyle,
         min_height: f32,
     ) -> Option<G>;
+    fn get_tallest_glyph(&self, _ch: char, _size: f32, _style: FontStyle) -> Option<G> {
+        None
+    }
     fn get_glyph_hor_construction(
         &self,
         ch: char,
@@ -123,6 +126,22 @@ pub trait Font<G: Glyph> {
         style: FontStyle,
         cramped: bool,
     ) -> font_params::FractionParams;
+
+    fn calculate_radical_params(&self, size: f32, style: FontStyle) -> font_params::RadicalParams {
+        let gap = if style == FontStyle::Display {
+            0.15
+        } else {
+            0.05
+        };
+        font_params::RadicalParams {
+            gap: size * gap,
+            rule_thickness: size * 0.04,
+            extra_ascender: size * 0.04,
+            kern_before_degree: size * 0.28,
+            kern_after_degree: -size * 0.55,
+            degree_bottom_raise: 0.6,
+        }
+    }
 }
 
 pub trait Renderer {

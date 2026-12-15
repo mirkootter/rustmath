@@ -66,3 +66,17 @@ fn png_accent_spellings_share_pixels_and_keep_their_source() {
         );
     }
 }
+
+#[test]
+fn indexed_radicals_render_to_png() {
+    let square = crate::render_string(r"\sqrt{\frac{a}{b}}").unwrap();
+    let source = r"\sqrt[3]{\frac{a}{b}}";
+    let png = crate::encode_png(source, true).unwrap();
+    let (info, _) = decode_png(&png);
+    assert!(info.width > square.width());
+    assert_eq!(
+        crate::get_source_from_metadata(&png).as_deref(),
+        Some(source)
+    );
+    assert!(crate::render_string(r"\sqrt{}").is_some());
+}

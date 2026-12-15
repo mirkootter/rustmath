@@ -192,6 +192,10 @@ pub enum Field<Glyph: common::Glyph> {
     Fallback(Color),
     MathList(Option<Delimiter>, MathList<Glyph>, Option<Delimiter>),
     Fraction(Box<Self>, Box<Self>),
+    Radical {
+        radicand: Box<Self>,
+        degree: Option<MathList<Glyph>>,
+    },
     Accent {
         kind: AccentKind,
         mark: char,
@@ -298,6 +302,10 @@ impl<Glyph: common::Glyph> Builder<Glyph> {
 }
 
 impl<Glyph: common::Glyph> MathList<Glyph> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Translate into boxes
     pub fn translate<B: common::FontBackend<Glyph = Glyph>>(
         self,
@@ -536,6 +544,21 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                 *self = Field::Layout {
                     translation,
                     italic_correction,
+                };
+            }
+            Field::Radical { radicand, degree } => {
+                radicand.translate(backend, size, style.to_cramped(), false, false, true);
+                let radicand = radicand.take_translation().map_or_else(
+                    || crate::layout::Node::new_hbox(Vec::new()),
+                    |(node, _)| node,
+                );
+                let degree = degree
+                    .take()
+                    .map(|list| list.translate(backend, size, Style::SuperScript));
+                let font = backend.get_font(Family::Italic);
+                *self = Field::Layout {
+                    translation: radicand.with_radical(font, size, style.into(), degree),
+                    italic_correction: 0.0,
                 };
             }
             Field::Fraction(num, denom) => {

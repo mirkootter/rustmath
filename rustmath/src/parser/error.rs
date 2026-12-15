@@ -1,6 +1,7 @@
 pub enum ErrorKind {
     NomError,
     MissingAccentBase,
+    MissingRadicand,
     InvalidDelimiter,
     UnsupportedCommand,
 }

@@ -153,6 +153,16 @@ impl<'a, R: OpenTypeRenderer> Font<'a, R> {
             .get(glyph_id)
     }
 
+    fn vertical_construction(&self, ch: char) -> Option<ttf_parser::math::GlyphConstruction<'a>> {
+        let glyph_id = self.face.glyph_index(ch)?;
+        self.face
+            .tables()
+            .math?
+            .variants?
+            .vertical_constructions
+            .get(glyph_id)
+    }
+
     fn get_glyph_construction(
         &self,
         min_overlap: f32,
@@ -252,16 +262,22 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         style: FontStyle,
         min_height: f32,
     ) -> Option<Glyph<R>> {
-        let glyph_id = self.face.glyph_index(ch)?;
-        let construction = self
-            .face
-            .tables()
-            .math?
-            .variants?
-            .vertical_constructions
-            .get(glyph_id)?;
+        let construction = self.vertical_construction(ch)?;
         let size = self.size_for_style(size, style);
         self.get_glyph_minsize(construction, size, min_height)
+    }
+
+    fn get_tallest_glyph(&self, ch: char, size: f32, style: FontStyle) -> Option<Glyph<R>> {
+        let variant = self
+            .vertical_construction(ch)?
+            .variants
+            .into_iter()
+            .max_by_key(|variant| variant.advance_measurement)?;
+        Glyph::new_from_id(
+            &self.face,
+            variant.variant_glyph,
+            self.size_for_style(size, style),
+        )
     }
 
     fn get_glyph_hor_construction(
@@ -430,6 +446,28 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
             numerator,
             denominator,
             rule_thickness: scale(&constants.fraction_rule_thickness()),
+        }
+    }
+
+    fn calculate_radical_params(
+        &self,
+        size: f32,
+        style: FontStyle,
+    ) -> common::font_params::RadicalParams {
+        let constants = self.face.tables().math.unwrap().constants.unwrap();
+        let scale = self.size_for_style(size, style) / 1000.0;
+        let gap = if style == FontStyle::Display {
+            constants.radical_display_style_vertical_gap()
+        } else {
+            constants.radical_vertical_gap()
+        };
+        common::font_params::RadicalParams {
+            gap: f32::from(gap.value) * scale,
+            rule_thickness: f32::from(constants.radical_rule_thickness().value) * scale,
+            extra_ascender: f32::from(constants.radical_extra_ascender().value) * scale,
+            kern_before_degree: f32::from(constants.radical_kern_before_degree().value) * scale,
+            kern_after_degree: f32::from(constants.radical_kern_after_degree().value) * scale,
+            degree_bottom_raise: f32::from(constants.radical_degree_bottom_raise_percent()) / 100.0,
         }
     }
 
