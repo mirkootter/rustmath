@@ -141,8 +141,8 @@ fn spacing(
         | (Ord, Inner)
         | (Op, Inner)
         | (Close, Inner) => nonscript(thin),
-        (Ord, Bin) | (Bin, _) | (Close, Bin) | (Inner, Bin) => nonscript(med),
-        (Ord, Rel) | (Op, Rel) | (Rel, _) | (Close, Rel) | (Inner, Rel) => nonscript(thick),
+        (Ord | Close | Inner, Bin) | (Bin, Ord | Op | Open | Inner) => nonscript(med),
+        (Ord | Op | Close | Inner, Rel) | (Rel, Ord | Op | Open | Inner) => nonscript(thick),
         _ => 0.0,
     }
 }
@@ -161,6 +161,18 @@ pub struct Atom<Glyph: common::Glyph> {
     pub nucleus: Field<Glyph>,
     pub subscript: Field<Glyph>,
     pub superscript: Field<Glyph>,
+}
+
+impl<Glyph: common::Glyph> Atom<Glyph> {
+    fn explicit_space(&self) -> Option<f32> {
+        match &self.nucleus {
+            Field::Layout {
+                translation: crate::layout::Node::Glue(width),
+                ..
+            } if self.subscript.is_empty() && self.superscript.is_empty() => Some(*width),
+            _ => None,
+        }
+    }
 }
 
 pub struct Delimiter {
@@ -334,10 +346,10 @@ pub enum AtomType {
 impl AtomType {
     /// Some atoms might precede a binary operator, some don't
     pub fn might_precede_bin(&self) -> bool {
-        match &self {
-            AtomType::Bin | AtomType::Rel | AtomType::Open | AtomType::Punct => false,
-            _ => true,
-        }
+        !matches!(
+            self,
+            Self::Bin | Self::Op | Self::Rel | Self::Open | Self::Punct
+        )
     }
 }
 
@@ -377,6 +389,34 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         self.0.is_empty()
     }
 
+    fn normalize_binary_operators(list: &mut [Node<Glyph>]) {
+        use AtomType::*;
+
+        let mut previous = None::<&mut AtomType>;
+        for Node::Atom(atom) in list {
+            // Explicit glue adds width without changing the neighboring atom classes.
+            if atom.explicit_space().is_some() {
+                continue;
+            }
+
+            let current = &mut atom.atom_type;
+            if matches!(current, Bin)
+                && !previous.as_deref().is_some_and(AtomType::might_precede_bin)
+            {
+                *current = Ord;
+            }
+            if matches!(current, Rel | Close | Punct) {
+                if let Some(previous @ Bin) = previous {
+                    *previous = Ord;
+                }
+            }
+            previous = Some(current);
+        }
+        if let Some(last @ Bin) = previous {
+            *last = Ord;
+        }
+    }
+
     /// Translate into boxes
     pub fn translate<B: common::FontBackend<Glyph = Glyph>>(
         self,
@@ -391,15 +431,6 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         let thin_space = 3.0 * mu;
         let med_space = 4.0 * mu;
         let thick_space = 5.0 * mu;
-
-        // TODO: The first pass should change atom_types to Ord, if necessary
-        // For example, two `Bin` atoms must not be adjacient; a bin atom
-        // must not be the first or the last, and many more
-        {
-            // ...
-        }
-
-        // TODO: Other passes?
 
         // Translate the nucleus for all atoms which have not been translated yet
         for node in &mut list {
@@ -439,29 +470,29 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
             }
         }
 
+        Self::normalize_binary_operators(&mut list);
+
         let mut nodes = Vec::new();
         nodes.reserve_exact(list.len() * 2);
         {
             let mut previous_atom_type = None::<AtomType>;
             for node in &mut list {
                 let Node::Atom(atom) = node;
+                if let Some(width) = atom.explicit_space() {
+                    nodes.push((0.0, crate::layout::Node::Glue(width)));
+                    continue;
+                }
+
                 let atom_type = &atom.atom_type;
 
                 let nucleus = atom.nucleus.take_translation();
                 let subscript = atom.subscript.take_translation().map(|(node, _)| node);
                 let superscript = atom.superscript.take_translation().map(|(node, _)| node);
-                if let Some((crate::layout::Node::Glue(width), _)) = &nucleus {
-                    if subscript.is_none() && superscript.is_none() {
-                        nodes.push((0.0, crate::layout::Node::Glue(*width)));
-                        continue;
-                    }
-                }
-
                 if let Some(previous_atom_type) = &previous_atom_type {
                     let is_script = style <= Style::Script;
                     let spacing = spacing(
                         previous_atom_type,
-                        &atom_type,
+                        atom_type,
                         is_script,
                         thin_space,
                         med_space,
