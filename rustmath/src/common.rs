@@ -45,9 +45,54 @@ pub struct InkBounds {
     pub top: f32,
 }
 
+pub struct TextGlyph<G: Glyph> {
+    pub glyph: G,
+    pub color: Color,
+    pub x: f32,
+    pub y: f32,
+}
+
+pub struct TextRun<G: Glyph> {
+    pub glyphs: Vec<TextGlyph<G>>,
+    pub advance: f32,
+}
+
 pub trait Font<G: Glyph> {
     fn get_fallback_glyph(&self, size: f32, style: FontStyle) -> G;
     fn get_glyph(&self, ch: char, size: f32, style: FontStyle) -> Option<G>;
+
+    /// Shape a single line of text. Backends without a shaper can place individual glyphs.
+    fn shape_text(&self, text: &str, size: f32, style: FontStyle) -> TextRun<G> {
+        let mut run = TextRun {
+            glyphs: Vec::new(),
+            advance: 0.0,
+        };
+        for ch in text.chars() {
+            let (glyph, color) = match self.get_glyph(ch, size, style) {
+                Some(glyph) => (glyph, Color::Normal),
+                None if ch.is_whitespace() => {
+                    let width = self
+                        .get_glyph('n', size, style)
+                        .map_or(size / 4.0, |glyph| glyph.advance() / 2.0);
+                    run.advance += width;
+                    continue;
+                }
+                None => (self.get_fallback_glyph(size, style), Color::Error),
+            };
+            let x = run.advance;
+            run.advance += glyph.advance();
+            run.glyphs.push(TextGlyph {
+                glyph,
+                color,
+                x,
+                y: 0.0,
+            });
+        }
+        run
+    }
+
+    /// Compatibility API for requesting a display variant with adjusted script metrics.
+    /// Use `get_display_operator` when laying out the glyph and its scripts separately.
     fn get_larger_glyph(
         &self,
         ch: char,
@@ -117,6 +162,10 @@ pub trait Font<G: Glyph> {
         style: FontStyle,
         cramped: bool,
     ) -> font_params::ScriptParams;
+
+    fn space_after_script(&self, _size: f32, _style: FontStyle) -> f32 {
+        0.0
+    }
 
     fn calculate_general_params(
         &self,

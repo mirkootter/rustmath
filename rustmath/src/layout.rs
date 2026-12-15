@@ -91,6 +91,59 @@ impl<Glyph: common::Glyph> Node<Glyph> {
         }
     }
 
+    pub(crate) fn new_positioned(
+        mut children: Vec<(f32, f32, Self)>,
+        accent_attachment: Option<f32>,
+    ) -> Self {
+        let mut left = 0.0_f32;
+        let mut right = 0.0_f32;
+        let mut height = 0.0_f32;
+        let mut depth = 0.0_f32;
+        for (x, y, child) in &children {
+            left = left.min(*x);
+            right = right.max(x + child.advance(false));
+            height = height.max(y + child.height(false));
+            depth = depth.max(child.depth() - y);
+        }
+        for (x, _, _) in &mut children {
+            *x -= left;
+        }
+
+        let advance = right - left;
+        Self::Positioned {
+            children,
+            height,
+            depth,
+            advance,
+            accent_attachment: accent_attachment.map_or(advance / 2.0, |x| x - left),
+        }
+    }
+
+    pub(crate) fn new_text(run: common::TextRun<Glyph>) -> Self {
+        let mut height = 0.0_f32;
+        let mut depth = 0.0_f32;
+        let children = run
+            .glyphs
+            .into_iter()
+            .map(|item| {
+                height = height.max(item.y + item.glyph.height());
+                depth = depth.max(item.glyph.depth() - item.y);
+                let node = Self::Glyph {
+                    glyph: item.glyph,
+                    color: item.color,
+                };
+                (item.x, item.y, node)
+            })
+            .collect();
+        Self::Positioned {
+            children,
+            height,
+            depth,
+            advance: run.advance,
+            accent_attachment: run.advance / 2.0,
+        }
+    }
+
     pub fn new_vbox(children: Vec<(f32, Self)>) -> Self {
         let mut height = 0f32;
         let mut depth = 0f32;

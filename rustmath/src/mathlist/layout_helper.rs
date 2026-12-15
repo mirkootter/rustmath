@@ -3,11 +3,55 @@ use crate::{
     layout::Node,
 };
 
-pub fn calculate_script_shifts<G: crate::common::Glyph>(
+pub(super) fn attach_scripts<G: crate::common::Glyph>(
     params: &ScriptParams,
-    nucleus: &Option<Node<G>>,
-    subscript: &Option<Node<G>>,
-    superscript: &Option<Node<G>>,
+    nucleus: Option<(Node<G>, f32)>,
+    subscript: Option<Node<G>>,
+    superscript: Option<Node<G>>,
+    is_operator: bool,
+    space_after_script: f32,
+) -> Node<G> {
+    let (base, italic_correction) = nucleus.unzip();
+    let (subscript_y, superscript_y) = calculate_script_shifts(
+        params,
+        base.as_ref(),
+        subscript.as_ref(),
+        superscript.as_ref(),
+    );
+    let advance = base.as_ref().map_or(0.0, |base| base.advance(false));
+    let italic_correction = italic_correction.unwrap_or(0.0);
+    // Large operators have room for the upper script in their advance.
+    // Ordinary letters instead add their correction to the upper script.
+    let (subscript_x, superscript_x) = if is_operator {
+        (advance - italic_correction, advance)
+    } else {
+        (advance, advance + italic_correction)
+    };
+
+    let mut children = Vec::with_capacity(4);
+    let mut script_right = f32::NEG_INFINITY;
+    if let Some(base) = base {
+        children.push((0.0, 0.0, base));
+    }
+    if let Some(subscript) = subscript {
+        script_right = subscript_x + subscript.advance(false);
+        children.push((subscript_x, subscript_y, subscript));
+    }
+    if let Some(superscript) = superscript {
+        script_right = script_right.max(superscript_x + superscript.advance(false));
+        children.push((superscript_x, superscript_y, superscript));
+    }
+    if space_after_script > 0.0 && script_right.is_finite() {
+        children.push((script_right, 0.0, Node::Glue(space_after_script)));
+    }
+    Node::new_positioned(children, None)
+}
+
+fn calculate_script_shifts<G: crate::common::Glyph>(
+    params: &ScriptParams,
+    nucleus: Option<&Node<G>>,
+    subscript: Option<&Node<G>>,
+    superscript: Option<&Node<G>>,
 ) -> (f32, f32) {
     let mut vshift_down = params.subscript.shift_down;
     if let Some(subscript) = subscript {
@@ -34,9 +78,9 @@ pub fn calculate_script_shifts<G: crate::common::Glyph>(
         let current_gap = current_superscript_bottom - (subscript.height(false) - vshift_down);
         let gap_diff = (params.sub_super_gap_min - current_gap).max(0.0);
 
-        let max_shift_up =
-            (params.super_bottom_max_with_subscript - current_superscript_bottom).max(vshift_up);
-        let additional_shift_up = gap_diff.clamp(0.0, max_shift_up - vshift_up);
+        let available_rise =
+            (params.super_bottom_max_with_subscript - current_superscript_bottom).max(0.0);
+        let additional_shift_up = gap_diff.min(available_rise);
 
         vshift_up += additional_shift_up;
         vshift_down += gap_diff - additional_shift_up;

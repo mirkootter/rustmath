@@ -1,5 +1,5 @@
 use crate::{
-    common::Color,
+    common::{Color, Family},
     mathlist::{AccentKind, Atom, AtomType, Delimiter, Field, LimitPlacement, MathList},
 };
 use nom::{
@@ -23,6 +23,7 @@ enum Command<'a> {
 }
 
 struct ParserImp<Glyph: crate::common::Glyph> {
+    family: Family,
     m: PhantomData<Glyph>,
 }
 
@@ -33,7 +34,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         Ok((src, ()))
     }
 
-    fn handle_char(ch: char) -> (AtomType, Field<Glyph>) {
+    fn handle_char(&self, ch: char) -> (AtomType, Field<Glyph>) {
         if !ch.is_ascii() && ch.is_alphabetic() {
             // Decompose letters with supported marks, not mathematical operators
             // such as ≠, which already have their own glyph and spacing class.
@@ -43,14 +44,14 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
                 .map(|mark| Self::combining_accent(mark).map(|kind| (mark, kind)))
                 .collect();
             if let Some(marks) = marks.filter(|marks| !marks.is_empty() && base.is_alphabetic()) {
-                let (atom_type, base) = Self::handle_symbol(base);
+                let (atom_type, base) = self.handle_symbol(base);
                 let field = marks
                     .into_iter()
                     .fold(base, |base, (mark, kind)| base.with_accent(mark, kind));
                 return (atom_type, field);
             }
         }
-        Self::handle_symbol(ch)
+        self.handle_symbol(ch)
     }
 
     fn combining_accent(mark: char) -> Option<AccentKind> {
@@ -62,14 +63,18 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         })
     }
 
-    fn handle_symbol(ch: char) -> (AtomType, Field<Glyph>) {
+    fn handle_symbol(&self, ch: char) -> (AtomType, Field<Glyph>) {
         // HACK: Map chars to their math equivalent
-        let ch = match ch {
-            '-' => '−',
-            '*' => '∗',
-            'h' => 'ℎ',
-            'A'..='Z' => char::from_u32(ch as u32 + '𝐴' as u32 - 'A' as u32).unwrap(),
-            'a'..='z' => char::from_u32(ch as u32 + '𝑎' as u32 - 'a' as u32).unwrap(),
+        let ch = match (self.family, ch) {
+            (_, '-') => '−',
+            (_, '*') => '∗',
+            (Family::Italic, 'h') => 'ℎ',
+            (Family::Italic, 'A'..='Z') => {
+                char::from_u32(ch as u32 + '𝐴' as u32 - 'A' as u32).unwrap()
+            }
+            (Family::Italic, 'a'..='z') => {
+                char::from_u32(ch as u32 + '𝑎' as u32 - 'a' as u32).unwrap()
+            }
             _ => ch,
         };
 
@@ -98,13 +103,13 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         }
     }
 
-    fn delimiter(src: &str) -> ParseResult<'_, Option<Delimiter>> {
+    fn delimiter<'a>(&self, src: &'a str) -> ParseResult<'a, Option<Delimiter>> {
         let (src, _) = Self::whitespace(src)?;
         if src.starts_with(".") {
             return Ok((&src[1..], None));
         }
 
-        let (remaining, (_, field)) = Self::field(src, false)?;
+        let (remaining, (_, field)) = self.field(src, false)?;
         let delim = match field {
             Field::Empty => None,
             Field::Symbol(color, ch) => Some(Delimiter { ch, color }),
@@ -115,38 +120,39 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
     }
 
     fn handle_command<'a>(
+        &self,
         cmd: &'_ str,
         remaining: &'a str,
     ) -> ParseResult<'a, (AtomType, Field<Glyph>)> {
         if let Some(ch) = tables::command_to_char(cmd) {
-            return Ok((remaining, Self::handle_char(ch)));
+            return Ok((remaining, self.handle_char(ch)));
         }
 
         Ok(match cmd {
             "\\" | " " | "%" | "$" | "_" | "^" | "{" | "}" => {
                 // TODO: ' ' does not work
                 let ch = cmd.chars().next().unwrap();
-                (remaining, Self::handle_char(ch))
+                (remaining, self.handle_char(ch))
             }
             "left" => {
-                let (remaining, left) = Self::delimiter(remaining)?;
-                let (remaining, content) = Self::parse(remaining, Some("\\right"))?;
+                let (remaining, left) = self.delimiter(remaining)?;
+                let (remaining, content) = self.parse(remaining, Some("\\right"))?;
                 let (remaining, _) = Self::whitespace(remaining)?;
                 let (remaining, _) = nom::bytes::complete::tag("\\right").parse(remaining)?;
-                let (remaining, right) = Self::delimiter(remaining)?;
+                let (remaining, right) = self.delimiter(remaining)?;
 
                 let field = Field::MathList(left, content, right);
                 (remaining, (AtomType::Inner, field))
             }
             "frac" => {
-                let (remaining, (_, numerator)) = Self::field(remaining, false)?;
-                let (remaining, (_, denominator)) = Self::field(remaining, false)?;
+                let (remaining, (_, numerator)) = self.field(remaining, false)?;
+                let (remaining, (_, denominator)) = self.field(remaining, false)?;
 
                 let field = Field::Fraction(numerator.into(), denominator.into());
                 (remaining, (AtomType::Inner, field))
             }
             "mathop" => {
-                let (remaining, (_, mut field)) = Self::field(remaining, false)?;
+                let (remaining, (_, mut field)) = self.field(remaining, false)?;
                 field.set_limits(LimitPlacement::Display);
                 (remaining, (AtomType::Op, field))
             }
@@ -154,7 +160,11 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         })
     }
 
-    fn parse_command(src: &str, with_args: bool) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+    fn parse_command<'a>(
+        &self,
+        src: &'a str,
+        with_args: bool,
+    ) -> ParseResult<'a, (AtomType, Field<Glyph>)> {
         let (src, cmd) = preceded(
             complete::char('\\'),
             nom::branch::alt((
@@ -170,14 +180,20 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
             Command::SingleChar(ch) => ch.encode_utf8(&mut buf),
         };
 
-        let result = if cmd == "sqrt" {
-            Self::parse_radical(src)
-        } else if let Some((mark, kind)) = tables::accent_command(cmd) {
-            Self::parse_accent(src, mark, kind)
-        } else if with_args {
-            Self::handle_command(cmd, src)
-        } else {
-            Self::handle_command(cmd, "").map(|(_, result)| (src, result))
+        let result = match cmd {
+            "sqrt" => self.parse_radical(src),
+            "mathrm" => Self::parse_roman(src),
+            "text" | "mbox" => Self::parse_text(src, cmd == "text"),
+            _ => {
+                if let Some((mark, kind)) = tables::accent_command(cmd) {
+                    self.parse_accent(src, mark, kind)
+                } else if with_args {
+                    self.handle_command(cmd, src)
+                } else {
+                    self.handle_command(cmd, "")
+                        .map(|(_, result)| (src, result))
+                }
+            }
         };
 
         result.or_else(|_| {
@@ -186,11 +202,76 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         })
     }
 
-    fn parse_radical(src: &str) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+    fn parse_roman(src: &str) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+        let (src, ()) = Self::whitespace(src)?;
+        if Self::missing_operand(src) {
+            return make_recoverable_error(src, ErrorKind::MissingMathArgument);
+        }
+
+        let upright = Self {
+            family: Family::Roman,
+            m: PhantomData,
+        };
+        if src.starts_with('{') {
+            upright.primary_field(src, false)
+        } else {
+            upright.field(src, false)
+        }
+    }
+
+    fn parse_text(src: &str, scale_with_style: bool) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+        let (src, ()) = Self::whitespace(src)?;
+        let (src, _) = complete::char('{')(src)?;
+        let mut chars = src.char_indices().peekable();
+        let mut text = String::new();
+        let mut groups = 1;
+
+        while let Some((offset, ch)) = chars.next() {
+            match ch {
+                '{' => groups += 1,
+                '}' => {
+                    groups -= 1;
+                    if groups == 0 {
+                        let field = Field::Text {
+                            text,
+                            scale_with_style,
+                        };
+                        return Ok((&src[offset + 1..], (AtomType::Ord, field)));
+                    }
+                }
+                '\\' => match chars.next() {
+                    Some((
+                        _,
+                        escaped
+                        @ ('\\' | '{' | '}' | '%' | '$' | '_' | '#' | '&' | '^' | '~' | ' '),
+                    )) => {
+                        text.push(escaped);
+                    }
+                    _ => {
+                        return make_recoverable_error(
+                            &src[offset..],
+                            ErrorKind::UnsupportedCommand,
+                        )
+                    }
+                },
+                '\r' | '\n' | '\t' => {
+                    // The renderer is single-line; treat a line break or tab as word space.
+                    if ch == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
+                        chars.next();
+                    }
+                    text.push(' ');
+                }
+                _ => text.push(ch),
+            }
+        }
+        make_recoverable_error(src, ErrorKind::UnclosedText)
+    }
+
+    fn parse_radical<'a>(&self, src: &'a str) -> ParseResult<'a, (AtomType, Field<Glyph>)> {
         let (mut src, ()) = Self::whitespace(src)?;
         let mut degree = None;
         if let Some(index_src) = src.strip_prefix('[') {
-            let (remaining, index) = Self::parse(index_src, Some("]"))?;
+            let (remaining, index) = self.parse(index_src, Some("]"))?;
             let (remaining, ()) = Self::whitespace(remaining)?;
             let (remaining, _) = complete::char(']')(remaining)?;
             let (remaining, ()) = Self::whitespace(remaining)?;
@@ -205,9 +286,9 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         }
 
         let (remaining, (_, radicand)) = if src.starts_with('{') {
-            Self::primary_field(src, false)?
+            self.primary_field(src, false)?
         } else {
-            Self::field(src, false)?
+            self.field(src, false)?
         };
         Ok((
             remaining,
@@ -221,17 +302,18 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         ))
     }
 
-    fn parse_accent(
-        src: &str,
+    fn parse_accent<'a>(
+        &self,
+        src: &'a str,
         mark: char,
         kind: AccentKind,
-    ) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+    ) -> ParseResult<'a, (AtomType, Field<Glyph>)> {
         let (src, ()) = Self::whitespace(src)?;
         if Self::missing_operand(src) {
             return make_recoverable_error(src, ErrorKind::MissingAccentBase);
         }
 
-        let (remaining, (atom_type, base)) = Self::primary_field(src, false)?;
+        let (remaining, (atom_type, base)) = self.primary_field(src, false)?;
         let atom_type = if kind == AccentKind::Overlay {
             base.grouped_atom_type().unwrap_or(atom_type)
         } else {
@@ -270,8 +352,12 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         Some((remaining, mark, kind))
     }
 
-    fn field(src: &str, with_args: bool) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
-        let (mut remaining, (atom_type, mut base)) = Self::primary_field(src, with_args)?;
+    fn field<'a>(
+        &self,
+        src: &'a str,
+        with_args: bool,
+    ) -> ParseResult<'a, (AtomType, Field<Glyph>)> {
+        let (mut remaining, (atom_type, mut base)) = self.primary_field(src, with_args)?;
         while let Some((rest, mark, kind)) = Self::postfix_accent(remaining) {
             base = base.with_accent(mark, kind);
             remaining = rest;
@@ -279,11 +365,15 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         Ok((remaining, (atom_type, base)))
     }
 
-    fn primary_field(src: &str, with_args: bool) -> ParseResult<'_, (AtomType, Field<Glyph>)> {
+    fn primary_field<'a>(
+        &self,
+        src: &'a str,
+        with_args: bool,
+    ) -> ParseResult<'a, (AtomType, Field<Glyph>)> {
         let (src, _) = Self::whitespace(src)?;
 
-        let parse_command = |src| Self::parse_command(src, with_args);
-        let parse_char = complete::anychar.map(Self::handle_char);
+        let parse_command = |src| self.parse_command(src, with_args);
+        let parse_char = complete::anychar.map(|ch| self.handle_char(ch));
         let parse_broken_char = complete::one_of("{}").map(|ch| {
             let mut buf = [0; 4];
             (
@@ -293,7 +383,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         });
         let parse_group = delimited(
             complete::char('{'),
-            |src| Self::parse(src, Some("}")),
+            |src| self.parse(src, Some("}")),
             complete::char('}'),
         )
         .map(|ml| {
@@ -318,18 +408,16 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         Some((remaining, placement))
     }
 
-    pub fn atom(src: &str) -> ParseResult<'_, Atom<Glyph>> {
-        let (mut src, (atom_type, mut nucleus)) = Self::field(src, true)?;
+    fn atom<'a>(&self, src: &'a str) -> ParseResult<'a, Atom<Glyph>> {
+        let (mut src, (atom_type, mut nucleus)) = self.field(src, true)?;
         let mut subscript = Field::Empty;
         let mut superscript = Field::Empty;
 
-        let mut parse_subscript = preceded(nom::bytes::complete::tag("_"), |src| {
-            Self::field(src, false)
-        });
+        let mut parse_subscript =
+            preceded(nom::bytes::complete::tag("_"), |src| self.field(src, false));
 
-        let mut parse_superscript = preceded(nom::bytes::complete::tag("^"), |src| {
-            Self::field(src, false)
-        });
+        let mut parse_superscript =
+            preceded(nom::bytes::complete::tag("^"), |src| self.field(src, false));
 
         loop {
             (src, ()) = Self::whitespace(src)?;
@@ -379,7 +467,8 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
         Ok((src, atom))
     }
 
-    pub fn parse<'a>(
+    fn parse<'a>(
+        &self,
         src: &'a str,
         expected_stop: Option<&'_ str>,
     ) -> ParseResult<'a, MathList<Glyph>> {
@@ -397,7 +486,7 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
                 }
             }
 
-            let (remaining, atom) = Self::atom(remaining)?;
+            let (remaining, atom) = self.atom(remaining)?;
             builder.add_atom(atom);
 
             src = remaining;
@@ -409,5 +498,9 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
 }
 
 pub fn parse<G: crate::common::Glyph>(src: &str) -> Option<MathList<G>> {
-    ParserImp::parse(src, None).ok().map(|r| r.1)
+    let parser = ParserImp {
+        family: Family::Italic,
+        m: PhantomData,
+    };
+    parser.parse(src, None).ok().map(|r| r.1)
 }

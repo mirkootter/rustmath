@@ -20,6 +20,10 @@ Accents accept both Unicode (`ä`) and TeX commands such as `\ddot{a}`, `\hat{x}
 Use `\sqrt{x}` for a square root or `\sqrt[3]{x}` for an indexed root.
 In display style, sums and products stack their limits, while integrals keep them
 on the right. Use `\limits` or `\nolimits` immediately after the operator to override that.
+Use `\mathrm{d}x` for upright math letters, `x=0\text{ if }t<0` for plain
+text within a formula, and `\mbox{...}` when the text should stay full size in a script.
+Text runs use the bundled math font and keep word spaces and punctuation. They are
+single-line and don't expand TeX macros; use Unicode accents and escapes such as `\{` and `\%`.
 
 To run the demo locally with stable Rust and [Trunk](https://trunkrs.dev/):
 

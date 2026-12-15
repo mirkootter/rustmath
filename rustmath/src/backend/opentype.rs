@@ -2,7 +2,8 @@
 pub use ttf_parser;
 
 use crate::common::{
-    self, construction::ConstructionPart, Color, Construction, FontStyle, InkBounds,
+    self, construction::ConstructionPart, Color, Construction, FontStyle, InkBounds, TextGlyph,
+    TextRun,
 };
 use ttf_parser::{Face, GlyphId};
 
@@ -190,6 +191,45 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         Glyph::new(&self.face, ch, self.size_for_style(size, style))
     }
 
+    fn shape_text(&self, text: &str, size: f32, style: FontStyle) -> TextRun<Glyph<R>> {
+        let face = rustybuzz::Face::from_face(self.face.clone());
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        let shaped = rustybuzz::shape(&face, &[], buffer);
+        let glyph_size = self.size_for_style(size, style);
+        let scale = glyph_size / 1000.0;
+        let mut run = TextRun {
+            glyphs: Vec::new(),
+            advance: 0.0,
+        };
+        let mut y = 0.0;
+
+        for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+            let (glyph, color) = if info.glyph_id == 0 {
+                (Some(self.get_fallback_glyph(size, style)), Color::Error)
+            } else {
+                let id = GlyphId(info.glyph_id as u16);
+                (
+                    Glyph::new_from_id(&self.face, id, glyph_size),
+                    Color::Normal,
+                )
+            };
+            // Spaces contribute to the advance even though they have no outline.
+            if let Some(glyph) = glyph {
+                run.glyphs.push(TextGlyph {
+                    glyph,
+                    color,
+                    x: run.advance + pos.x_offset as f32 * scale,
+                    y: y + pos.y_offset as f32 * scale,
+                });
+            }
+            run.advance += pos.x_advance as f32 * scale;
+            y += pos.y_advance as f32 * scale;
+        }
+        run
+    }
+
     fn get_larger_glyph(
         &self,
         ch: char,
@@ -199,14 +239,8 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
     ) -> Option<Glyph<R>> {
         let mut glyph = self.get_display_operator(ch, size, style)?;
 
-        // TODO: The following is an ugly hack and most likely not correct
-        // For example, the small Integral symbol has the same property. Maybe we have
-        // to use the unicode math classes again
-
-        // TODO: Most likely, the problem goes away once we implement subscript/superscript
-        // kerning.
-
-        // For large glyphs, the italic correction is already included in the advance width
+        // Preserve the legacy API for external callers. The layout engine
+        // uses get_display_operator and positions scripts independently.
         if include_italic_correction {
             glyph.italic_correction = 0.0;
         } else {
@@ -398,6 +432,12 @@ impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
         common::font_params::GeneralParams {
             axis_height: scale(&constants.axis_height()),
         }
+    }
+
+    fn space_after_script(&self, size: f32, style: FontStyle) -> f32 {
+        let constants = self.face.tables().math.unwrap().constants.unwrap();
+        let scale = self.size_for_style(size, style) / 1000.0;
+        f32::from(constants.space_after_script().value) * scale
     }
 
     fn calculate_limit_params(

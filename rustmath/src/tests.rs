@@ -6,6 +6,10 @@ mod test_accents;
 mod test_limits;
 #[cfg(all(feature = "svg", feature = "embedded-font"))]
 mod test_radicals;
+#[cfg(all(feature = "svg", feature = "embedded-font"))]
+mod test_scripts;
+#[cfg(all(feature = "svg", feature = "embedded-font"))]
+mod test_text;
 
 #[cfg(all(feature = "png", feature = "embedded-font"))]
 mod test_images;
