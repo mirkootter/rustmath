@@ -58,6 +58,10 @@ pub struct TextRun<G: Glyph> {
 }
 
 pub trait Font<G: Glyph> {
+    fn em_size(&self, size: f32, _style: FontStyle) -> f32 {
+        size
+    }
+
     fn get_fallback_glyph(&self, size: f32, style: FontStyle) -> G;
     fn get_glyph(&self, ch: char, size: f32, style: FontStyle) -> Option<G>;
 

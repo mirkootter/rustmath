@@ -187,6 +187,10 @@ impl<'a, R: OpenTypeRenderer> Font<'a, R> {
 }
 
 impl<'a, R: OpenTypeRenderer> common::Font<Glyph<R>> for Font<'a, R> {
+    fn em_size(&self, size: f32, style: FontStyle) -> f32 {
+        self.size_for_style(size, style)
+    }
+
     fn get_glyph(&self, ch: char, size: f32, style: FontStyle) -> Option<Glyph<R>> {
         Glyph::new(&self.face, ch, self.size_for_style(size, style))
     }

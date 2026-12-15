@@ -21,6 +21,12 @@ pub enum LimitPlacement {
     Side,
 }
 
+#[derive(Clone, Copy)]
+pub enum GridKind {
+    Matrix(Option<(char, char)>),
+    Aligned,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Style {
     SuperScriptCramped,
@@ -163,6 +169,27 @@ pub struct Delimiter {
 }
 
 impl Delimiter {
+    fn surround<G: common::Glyph>(
+        content: crate::layout::Node<G>,
+        left: Option<&Self>,
+        right: Option<&Self>,
+        font: &dyn common::Font<G>,
+        size: f32,
+        style: Style,
+    ) -> crate::layout::Node<G> {
+        if left.is_none() && right.is_none() {
+            return content;
+        }
+        let left = left.map(|fence| fence.translate(font, &content, size, style));
+        let right = right.map(|fence| fence.translate(font, &content, size, style));
+        let children = [left, Some(content), right]
+            .into_iter()
+            .flatten()
+            .map(|node| (0.0, node))
+            .collect();
+        crate::layout::Node::new_hbox(children)
+    }
+
     pub fn translate<G: common::Glyph>(
         &self,
         font: &dyn crate::common::Font<G>,
@@ -195,6 +222,7 @@ impl Delimiter {
 
 pub enum Field<Glyph: common::Glyph> {
     Empty,
+    Space(f32),
     Symbol(Color, char),
     Text {
         text: String,
@@ -205,6 +233,10 @@ pub enum Field<Glyph: common::Glyph> {
     Operator {
         base: Box<Self>,
         limits: LimitPlacement,
+    },
+    Grid {
+        kind: GridKind,
+        rows: Vec<Vec<MathList<Glyph>>>,
     },
     Fraction(Box<Self>, Box<Self>),
     Radical {
@@ -354,7 +386,7 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
     ) -> crate::layout::Node<Glyph> {
         let mut list = self.0;
 
-        let quad_size = size; // TODO
+        let quad_size = backend.get_font(Family::Italic).em_size(size, style.into());
         let mu = quad_size / 18.0;
         let thin_space = 3.0 * mu;
         let med_space = 4.0 * mu;
@@ -415,6 +447,16 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
                 let Node::Atom(atom) = node;
                 let atom_type = &atom.atom_type;
 
+                let nucleus = atom.nucleus.take_translation();
+                let subscript = atom.subscript.take_translation().map(|(node, _)| node);
+                let superscript = atom.superscript.take_translation().map(|(node, _)| node);
+                if let Some((crate::layout::Node::Glue(width), _)) = &nucleus {
+                    if subscript.is_none() && superscript.is_none() {
+                        nodes.push((0.0, crate::layout::Node::Glue(*width)));
+                        continue;
+                    }
+                }
+
                 if let Some(previous_atom_type) = &previous_atom_type {
                     let is_script = style <= Style::Script;
                     let spacing = spacing(
@@ -432,10 +474,6 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
                 }
 
                 previous_atom_type = Some(atom_type.clone());
-
-                let nucleus = atom.nucleus.take_translation();
-                let subscript = atom.subscript.take_translation().map(|(node, _)| node);
-                let superscript = atom.superscript.take_translation().map(|(node, _)| node);
 
                 let atom = if subscript.is_some() || superscript.is_some() {
                     let font = backend.get_font(Family::Italic);
@@ -471,6 +509,13 @@ impl<Glyph: common::Glyph> Field<Glyph> {
         big: bool,
     ) {
         match self {
+            Field::Space(em) => {
+                let font = backend.get_font(Family::Italic);
+                *self = Field::Layout {
+                    translation: crate::layout::Node::Glue(*em * font.em_size(size, style.into())),
+                    italic_correction: 0.0,
+                };
+            }
             Field::Symbol(color, ch) => {
                 let font = backend.get_font(Family::Italic);
 
@@ -539,34 +584,63 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                     }
                 }
 
-                let mut taken_list = MathList(Default::default());
-                std::mem::swap(&mut taken_list, list);
-                let mut translation = taken_list.translate(backend, size, style);
+                let taken_list = std::mem::replace(list, MathList(Vec::new()));
+                let content = taken_list.translate(backend, size, style);
+                let font = backend.get_font(Family::Italic);
+                let translation =
+                    Delimiter::surround(content, left.as_ref(), right.as_ref(), font, size, style);
 
-                if left.is_some() || right.is_some() {
-                    let mut children = Vec::new();
-                    let font = backend.get_font(Family::Italic);
-
-                    let left = left
-                        .as_ref()
-                        .map(|del| del.translate(font, &translation, size, style));
-                    let right = right
-                        .as_ref()
-                        .map(|del| del.translate(font, &translation, size, style));
-
-                    if let Some(left) = left {
-                        children.push((0.0, left));
-                    }
-
-                    children.push((0.0, translation));
-
-                    if let Some(right) = right {
-                        children.push((0.0, right));
-                    }
-
-                    translation = crate::layout::Node::new_hbox(children);
-                }
-
+                *self = Field::Layout {
+                    translation,
+                    italic_correction: 0.0,
+                };
+            }
+            Field::Grid { kind, rows } => {
+                let cell_style = match kind {
+                    GridKind::Matrix(_) => Style::Text,
+                    GridKind::Aligned => Style::Display,
+                };
+                let rows = std::mem::take(rows)
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .enumerate()
+                            .map(|(column, mut cell)| {
+                                if matches!(kind, GridKind::Aligned) && column % 2 == 1 {
+                                    // TeX inserts an empty ordinary atom before a right-hand cell
+                                    // so a leading relation keeps its normal left-hand spacing.
+                                    cell.0.insert(
+                                        0,
+                                        Node::Atom(Atom {
+                                            atom_type: AtomType::Ord,
+                                            nucleus: Field::Empty,
+                                            subscript: Field::Empty,
+                                            superscript: Field::Empty,
+                                        }),
+                                    );
+                                }
+                                cell.translate(backend, size, cell_style)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let font = backend.get_font(Family::Italic);
+                let em = font.em_size(size, cell_style.into());
+                let params = font.calculate_general_params(size, style.into(), style.is_cramped());
+                let content = crate::layout::Node::new_grid(rows, *kind, em, params.axis_height);
+                let translation = if let GridKind::Matrix(Some((left, right))) = *kind {
+                    let left = Delimiter {
+                        ch: left,
+                        color: Color::Normal,
+                    };
+                    let right = Delimiter {
+                        ch: right,
+                        color: Color::Normal,
+                    };
+                    Delimiter::surround(content, Some(&left), Some(&right), font, size, style)
+                } else {
+                    content
+                };
                 *self = Field::Layout {
                     translation,
                     italic_correction: 0.0,

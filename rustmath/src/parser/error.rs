@@ -4,6 +4,7 @@ pub enum ErrorKind {
     MissingRadicand,
     MissingMathArgument,
     UnclosedText,
+    InvalidEnvironment,
     InvalidDelimiter,
     UnsupportedCommand,
 }

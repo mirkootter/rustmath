@@ -25,6 +25,20 @@ text within a formula, and `\mbox{...}` when the text should stay full size in a
 Text runs use the bundled math font and keep word spaces and punctuation. They are
 single-line and don't expand TeX macros; use Unicode accents and escapes such as `\{` and `\%`.
 
+Named operators such as `\sin`, `\log`, `\lim`, and `\max` use upright letters and
+math operator spacing. Use `\operatorname{rank}` for a custom name or
+`\operatorname*{arg\,max}_{x\in S}` for a name that stacks limits in display style.
+Explicit spaces include `\,`, `\:`, `\;`, `\!`, `\quad`, and `\qquad`.
+
+Use `&` between columns and `\\` between rows in `matrix`, `pmatrix`, `bmatrix`,
+`Bmatrix`, `vmatrix`, `Vmatrix`, and `aligned`:
+
+```tex
+A=\begin{pmatrix}a&b\\c&d\end{pmatrix}
+\qquad
+\begin{aligned}x+y&=7\\x-y&=1\end{aligned}
+```
+
 To run the demo locally with stable Rust and [Trunk](https://trunkrs.dev/):
 
 ```sh

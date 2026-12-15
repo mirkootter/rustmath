@@ -1,6 +1,7 @@
 use crate::common::{self, Color, Construction, Font, FontStyle};
 
 mod accent;
+mod grid;
 mod limits;
 mod radical;
 
@@ -309,7 +310,9 @@ impl<Glyph: common::Glyph> Node<Glyph> {
                 depth,
                 advance,
             } => {
-                renderer.render_box(x0, y0 - depth, *advance, depth + height);
+                if *advance > 0.0 && depth + height > 0.0 {
+                    renderer.render_box(x0, y0 - depth, *advance, depth + height);
+                }
             }
         }
     }

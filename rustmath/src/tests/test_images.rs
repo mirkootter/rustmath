@@ -80,3 +80,16 @@ fn indexed_radicals_render_to_png() {
     );
     assert!(crate::render_string(r"\sqrt{}").is_some());
 }
+
+#[test]
+fn grids_and_empty_spacing_render_to_png() {
+    let source = r"\begin{pmatrix}a&b\\c&d\end{pmatrix}";
+    let png = crate::encode_png(source, true).unwrap();
+    assert_eq!(
+        crate::get_source_from_metadata(&png).as_deref(),
+        Some(source)
+    );
+    let (info, _) = decode_png(&png);
+    assert!(info.width > 50 && info.height > 50);
+    assert!(crate::render_string(r"\!\!\frac{\!}{\!}").is_some());
+}

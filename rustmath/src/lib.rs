@@ -14,7 +14,7 @@ pub fn render_layout<R: backend::opentype::OpenTypeRenderer>(
     let x_padding = 10.0; // padding in pt
     let y_padding = 5.0; // padding in pt
 
-    let width = node.advance(false) + 2.0 * x_padding;
+    let width = node.advance(false).max(0.0) + 2.0 * x_padding;
     let height = node.height(false) + node.depth() + 2.0 * y_padding;
 
     let mut canvas = R::new(width, height);

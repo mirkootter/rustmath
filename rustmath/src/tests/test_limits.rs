@@ -91,3 +91,33 @@ fn limit_modifiers_accept_spaces_and_do_not_match_command_prefixes() {
             .contains("fill=\"red\""));
     }
 }
+
+#[test]
+fn named_operators_use_operator_spacing_and_limit_defaults() {
+    assert_eq!(
+        drawing(r"\sin x", Style::Display),
+        drawing(r"\operatorname{sin}x", Style::Display)
+    );
+    assert_ne!(
+        drawing(r"\sin x", Style::Display),
+        drawing(r"\text{sin}x", Style::Display)
+    );
+    assert_eq!(
+        drawing(r"\log_n", Style::Display),
+        drawing(r"\log\nolimits_n", Style::Display)
+    );
+    for name in [r"\lim", r"\max", r"\limsup", r"\operatorname*{arg\,max}"] {
+        let source = format!(r"{name}_{{x\to0}}");
+        let stacked = format!(r"{name}\limits_{{x\to0}}");
+        let side = format!(r"{name}\nolimits_{{x\to0}}");
+        assert_eq!(
+            drawing(&source, Style::Display),
+            drawing(&stacked, Style::Display)
+        );
+        assert_eq!(drawing(&source, Style::Text), drawing(&side, Style::Text));
+        assert_ne!(
+            drawing(&source, Style::Display),
+            drawing(&side, Style::Display)
+        );
+    }
+}
