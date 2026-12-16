@@ -6,6 +6,7 @@ pub mod mathlist;
 pub mod parser;
 
 pub use expression::Math;
+pub use rustmath_template::Template;
 
 #[cfg(test)]
 mod tests;

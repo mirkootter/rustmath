@@ -2278,6 +2278,7 @@ dependencies = [
  "nom",
  "png",
  "rangemap",
+ "rustmath-template",
  "rustybuzz",
  "tiny-skia",
  "ttf-parser",
@@ -2293,6 +2294,10 @@ dependencies = [
  "rustmath",
  "web-sys",
 ]
+
+[[package]]
+name = "rustmath-template"
+version = "0.1.0"
 
 [[package]]
 name = "rustversion"

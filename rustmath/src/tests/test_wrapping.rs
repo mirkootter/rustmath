@@ -6,6 +6,49 @@ use crate::{
 };
 
 #[test]
+fn automatic_fences_follow_geometry_without_swallowing_breaks() {
+    let font = FontBackend::<SvgRenderer>::default();
+    for tall in [
+        Math::from('∑').subscript(Math::row(['i', '<', 'n'])),
+        Math::fraction('a', 'b'),
+    ] {
+        let expr = Math::row([
+            '('.into(),
+            tall,
+            Math::row("(x)".chars()),
+            '→'.into(),
+            Math::text("longname"),
+            ')'.into(),
+        ]);
+        let measured = expr.to_math_list().measure(&font, 20.0, Style::Display);
+        let Node::HBox { children, .. } = measured.layout(LineBreakOptions::new(30.0)) else {
+            panic!()
+        };
+        let outer = &children[0].1;
+        let normal = Math::from('(').layout(&font, 20.0, Style::Display);
+        assert!(outer.height(false) > normal.height(false));
+        assert_eq!(
+            outer.height(false),
+            children.last().unwrap().1.height(false)
+        );
+        assert!(children
+            .iter()
+            .skip(1)
+            .any(|(_, n)| n.height(false) == normal.height(false)));
+        let Node::Positioned { children, .. } = measured.layout(LineBreakOptions::new(7.0)) else {
+            panic!()
+        };
+        let Node::HBox {
+            children: first, ..
+        } = &children[0].2
+        else {
+            panic!()
+        };
+        assert_eq!(first[0].1.height(false), normal.height(false));
+    }
+}
+
+#[test]
 fn reflow_preserves_single_line_svg_and_first_baseline() {
     let font = FontBackend::<SvgRenderer>::default();
     let expr = Math::row([

@@ -23,6 +23,20 @@ fn matches_tex(expr: Math, tex: &str) {
 }
 
 #[test]
+fn templates_accept_new_operators_and_reordered_arguments() {
+    let template =
+        crate::Template::parse("@op{★}_{x < n} @break{900}{F}", &["F", "n", "x"]).unwrap();
+    let expr = Math::instantiate(&template, vec!['y'.into(), 'm'.into(), 'k'.into()]).unwrap();
+    matches_tex(expr, r"\mathop{★}_{k<m}y");
+    let fraction = crate::Template::parse("@frac{b}{a}", &["a", "b"]).unwrap();
+    matches_tex(
+        Math::instantiate(&fraction, vec!['x'.into(), 'y'.into()]).unwrap(),
+        r"\frac{y}{x}",
+    );
+    assert!(Math::instantiate(&fraction, vec![]).is_none());
+}
+
+#[test]
 fn mirkomath_recursion_rules() {
     for (op, join) in [('∑', '+'), ('∏', '·')] {
         let big = |bound| Math::from(op).subscript(bound);

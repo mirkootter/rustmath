@@ -8,6 +8,7 @@ strip = "debuginfo"  # Keep Wasm feature metadata for wasm-bindgen
 resolver = "2"
 default-members = [
     "rustmath",
+    "rustmath-template",
 ]
 
 members = [

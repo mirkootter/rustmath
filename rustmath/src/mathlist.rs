@@ -1,6 +1,7 @@
 use crate::common::{self, Color};
 use common::Family;
 
+mod fences;
 mod layout_helper;
 mod wrapping;
 pub use wrapping::{LineBreakOptions, MeasuredMath};
@@ -156,9 +157,18 @@ impl<Glyph: common::Glyph> Node<Glyph> {
     }
 }
 
+/// Policy for ordinary paired glyphs. Explicit `Math::delimited` groups
+/// always stretch and remain indivisible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelimiterSizing {
+    Fixed,
+    Automatic,
+}
+
 pub struct MathList<Glyph: common::Glyph> {
     nodes: Vec<Node<Glyph>>,
     hints: Vec<(usize, u16)>,
+    sizing: DelimiterSizing,
 }
 
 pub struct Atom<Glyph: common::Glyph> {
@@ -377,6 +387,7 @@ impl<Glyph: common::Glyph> Builder<Glyph> {
         MathList {
             nodes: self.list,
             hints: self.hints,
+            sizing: DelimiterSizing::Fixed,
         }
     }
 
@@ -406,6 +417,11 @@ impl<Glyph: common::Glyph> Builder<Glyph> {
 }
 
 impl<Glyph: common::Glyph> MathList<Glyph> {
+    pub fn with_delimiter_sizing(mut self, sizing: DelimiterSizing) -> Self {
+        self.sizing = sizing;
+        self
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -467,6 +483,7 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         wrap: bool,
     ) -> MeasuredMath<Glyph> {
         let mut list = self.nodes;
+        let auto = self.sizing == DelimiterSizing::Automatic;
         let mut hints = self.hints.into_iter().peekable();
         // Translation replaces the original symbols with positioned glyphs.
         let mut symbols = Vec::new();
@@ -480,7 +497,7 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         // Translate the nucleus for all atoms which have not been translated yet
         for node in &mut list {
             let Node::Atom(atom) = node;
-            if wrap {
+            if wrap || auto {
                 symbols.push(match &atom.nucleus {
                     Field::Symbol(_, ch) => Some(*ch),
                     _ => None,
@@ -524,6 +541,7 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         Self::normalize_binary_operators(&mut list);
 
         let mut breaks = wrapping::Breaks::default();
+        let mut fences = Vec::new();
         let mut nodes = Vec::new();
         nodes.reserve_exact(list.len() * 2);
         {
@@ -589,12 +607,30 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
                     nucleus.map(|(node, _)| node)
                 };
                 if let Some(atom) = atom {
+                    if auto && matches!(atom, crate::layout::Node::Glyph { .. }) {
+                        if let Some(ch) = symbols[index] {
+                            if matches!(atom_type, AtomType::Open | AtomType::Close) {
+                                fences.push((nodes.len(), ch));
+                            }
+                        }
+                    }
                     nodes.push((0.0, atom));
                 }
             }
         }
 
-        MeasuredMath::new(nodes, breaks, size)
+        let pairs = if fences.is_empty() {
+            Vec::new()
+        } else {
+            fences::size_pairs(
+                &mut nodes,
+                fences,
+                backend.get_font(Family::Italic),
+                size,
+                style,
+            )
+        };
+        MeasuredMath::new(nodes, breaks, size, pairs)
     }
 }
 

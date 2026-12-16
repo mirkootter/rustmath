@@ -87,14 +87,21 @@ pub struct MeasuredMath<G: Glyph> {
     nodes: Vec<(f32, Node<G>)>,
     breaks: Vec<Break>,
     em: f32,
+    pairs: Vec<super::fences::Pair<G>>,
 }
 
 impl<G: Glyph> MeasuredMath<G> {
-    pub(super) fn new(nodes: Vec<(f32, Node<G>)>, breaks: Breaks, em: f32) -> Self {
+    pub(super) fn new(
+        nodes: Vec<(f32, Node<G>)>,
+        breaks: Breaks,
+        em: f32,
+        pairs: Vec<super::fences::Pair<G>>,
+    ) -> Self {
         Self {
             nodes,
             breaks: breaks.points,
             em,
+            pairs,
         }
     }
 
@@ -174,7 +181,19 @@ impl<G: Glyph> MeasuredMath<G> {
         let mut j = last;
         while j > 0 {
             let i = prev[j];
-            let line = Node::new_hbox(self.nodes[points[i].resume..points[j].end].to_vec());
+            // Widths were reserved for the full-size pair. If a break
+            // separates the endpoints, restore their ordinary glyphs.
+            let range = points[i].resume..points[j].end;
+            let mut nodes = self.nodes[range.clone()].to_vec();
+            for pair in &self.pairs {
+                if range.contains(&pair.left) && pair.right >= range.end {
+                    nodes[pair.left - range.start].1 = pair.open.clone();
+                }
+                if range.contains(&pair.right) && pair.left < range.start {
+                    nodes[pair.right - range.start].1 = pair.close.clone();
+                }
+            }
+            let line = Node::new_hbox(nodes);
             lines.push((offset(i), 0.0, line));
             j = i;
         }

@@ -53,6 +53,34 @@ impl From<char> for Math {
 }
 
 impl Math {
+    /// Substitute complete expressions, in input order, into a validated template.
+    /// Slots are moved, never reparsed as text. Returns `None` for wrong arity.
+    pub fn instantiate(template: &crate::Template, arguments: Vec<Self>) -> Option<Self> {
+        use rustmath_template::Item;
+        fn lower(item: &Item, args: &mut [Option<Math>]) -> Math {
+            match item {
+                Item::Argument(i) => args[*i].take().expect("validated argument"),
+                Item::Symbol(ch) => Math::Symbol(*ch),
+                Item::Text(s) => Math::Text(s.clone()),
+                Item::Relation(s) => Math::Relation(s.clone()),
+                Item::Row(items) => Math::row(items.iter().map(|item| lower(item, args))),
+                Item::Scripts { base, sub, sup } => lower(base, args).scripts(
+                    sub.as_ref().map(|s| lower(s, args)),
+                    sup.as_ref().map(|s| lower(s, args)),
+                ),
+                Item::Operator(item) => lower(item, args).operator(LimitPlacement::Display),
+                Item::Fraction(a, b) => Math::fraction(lower(a, args), lower(b, args)),
+                Item::Radical(item) => lower(item, args).sqrt(),
+                Item::BreakBefore(p, item) => lower(item, args).break_before(*p),
+            }
+        }
+        if arguments.len() != template.arity() {
+            return None;
+        }
+        let mut args = arguments.into_iter().map(Some).collect::<Vec<_>>();
+        Some(lower(template.root(), &mut args))
+    }
+
     pub fn row(items: impl IntoIterator<Item = impl Into<Self>>) -> Self {
         Self::Row(items.into_iter().map(Into::into).collect())
     }
@@ -129,7 +157,9 @@ impl Math {
     pub fn to_math_list<G: Glyph>(&self) -> MathList<G> {
         let mut builder = Builder::default();
         self.append(&mut builder);
-        builder.finish()
+        builder
+            .finish()
+            .with_delimiter_sizing(crate::mathlist::DelimiterSizing::Automatic)
     }
 
     fn append<G: Glyph>(&self, builder: &mut Builder<G>) {

@@ -37,6 +37,32 @@ for an upright name. Nested rows share spacing with their neighbors, while a row
 used as a script or fraction operand is grouped. `Math::to_math_list()` exposes
 the same lower-level representation as `parser::parse()`.
 
+Ordinary paired parentheses, brackets, braces, angle brackets, floors and
+ceilings in `Math` grow with their contents. They can still break across
+lines; separated endpoints revert to their normal size. TeX keeps its fixed
+delimiters by default. Override the outer list with
+`list.with_delimiter_sizing(DelimiterSizing::Automatic)` or `Fixed`.
+
+### Display templates
+
+`rustmath-template` is a standalone crate without font or rendering dependencies.
+`rustmath` reexports its `Template` and can fill a template with expressions:
+
+```rust
+use rustmath::{Math, Template};
+
+let template = Template::parse("∑_{i < n} F", &["i", "n", "F"]).unwrap();
+let sum = Math::instantiate(&template, vec!['k'.into(), 'm'.into(), 'x'.into()]).unwrap();
+```
+
+Each named slot must occur exactly once, in any order. Alphabetic words are
+slot names; `@arg{long_name}` accepts other names. Whitespace separates tokens.
+Use `{...}` for grouping, `_{...}` and `^{...}` for scripts, `@op{...}` for
+operator spacing and limits, `@rel{...}` for an upright relation, `@text{...}`
+for literal text, `@frac{...}{...}`, `@sqrt{...}`, and `@break{penalty}{...}`
+for a break hint. A backslash quotes one symbol. Arguments are never parsed
+as template source.
+
 ### Inline SVG for the web
 
 Reuse one font backend across formulas. With `formula` and `font` as above:
