@@ -1,5 +1,6 @@
 use super::opentype;
 use crate::common::Color;
+use crate::mathlist::{LineBreakOptions, MathList, MeasuredMath, Style};
 
 mod svg_core;
 mod xml;
@@ -53,6 +54,12 @@ pub struct InlineSvg {
     pub metrics: InlineMetrics,
 }
 
+// Keep the viewBox in font units; the browser scales it with the text.
+const EM: f32 = 1000.0;
+
+/// Width-independent SVG metrics and outlines, reusable across resizes.
+pub struct InlineFormula(MeasuredMath<opentype::Glyph<SvgRenderer>>);
+
 impl opentype::FontBackend<'_, SvgRenderer> {
     /// Render a math list without padding. Set CSS `font-size` and `color` on
     /// the parent element to control sizing and foreground color. `style`
@@ -69,14 +76,28 @@ impl opentype::FontBackend<'_, SvgRenderer> {
     /// ```
     pub fn render_inline(
         &self,
-        list: crate::mathlist::MathList<opentype::Glyph<SvgRenderer>>,
-        style: crate::mathlist::Style,
+        list: MathList<opentype::Glyph<SvgRenderer>>,
+        style: Style,
     ) -> InlineSvg {
-        use opentype::OpenTypeRenderer;
+        self.draw_inline(list.translate(self, EM, style))
+    }
 
-        // Keep the viewBox in font units; the browser scales it with the text.
-        const EM: f32 = 1000.0;
-        let node = list.translate(self, EM, style);
+    /// Prepare an expression once, then call `render_wrapped` at each width.
+    pub fn measure_inline(
+        &self,
+        list: MathList<opentype::Glyph<SvgRenderer>>,
+        style: Style,
+    ) -> InlineFormula {
+        InlineFormula(list.measure(self, EM, style))
+    }
+
+    /// Render one responsive SVG aligned to the first line's baseline.
+    pub fn render_wrapped(&self, formula: &InlineFormula, options: LineBreakOptions) -> InlineSvg {
+        self.draw_inline(formula.0.layout(options))
+    }
+
+    fn draw_inline(&self, node: crate::layout::Node<opentype::Glyph<SvgRenderer>>) -> InlineSvg {
+        use opentype::OpenTypeRenderer;
         let width = node.advance(false).max(0.0);
         let height = node.height(false);
         let depth = node.depth();

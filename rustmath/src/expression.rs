@@ -18,10 +18,14 @@ use crate::{
 pub enum Math {
     /// A sequence with automatic math spacing. Nested rows flow together.
     Row(Vec<Math>),
+    /// An optional line break before the enclosed expression.
+    BreakBefore(u16, Box<Math>),
     /// A Unicode math symbol, including variables, digits and large operators.
     Symbol(char),
     /// An upright, unparsed name or text run, scaled to the current style.
     Text(String),
+    /// An upright, indivisible relation with normal relation spacing and breaks.
+    Relation(String),
     /// An explicit operator with a chosen limit placement.
     Operator {
         base: Box<Math>,
@@ -55,6 +59,12 @@ impl Math {
 
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text(text.into())
+    }
+
+    /// Override the automatic break penalty before this expression.
+    /// A zero penalty invites a break but never forces one.
+    pub fn break_before(self, penalty: u16) -> Self {
+        Self::BreakBefore(penalty, Box::new(self))
     }
 
     /// Use operator spacing, e.g. `Math::text("rank").operator(LimitPlacement::Side)`.
@@ -124,6 +134,10 @@ impl Math {
 
     fn append<G: Glyph>(&self, builder: &mut Builder<G>) {
         match self {
+            Self::BreakBefore(penalty, item) => {
+                builder.break_before_next(*penalty);
+                item.append(builder);
+            }
             Self::Row(items) => {
                 for item in items {
                     item.append(builder);
@@ -155,9 +169,14 @@ impl Math {
     fn field<G: Glyph>(&self) -> (AtomType, Field<G>) {
         use AtomType::*;
         match self {
+            Self::BreakBefore(_, item) => item.field(),
             Self::Symbol(ch) => parser::math_char(*ch),
-            Self::Text(text) => (
-                Ord,
+            Self::Text(text) | Self::Relation(text) => (
+                if matches!(self, Self::Relation(_)) {
+                    Rel
+                } else {
+                    Ord
+                },
                 Field::Text {
                     text: text.clone(),
                     scale_with_style: true,

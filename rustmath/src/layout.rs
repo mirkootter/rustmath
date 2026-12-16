@@ -5,6 +5,7 @@ mod grid;
 mod limits;
 mod radical;
 
+#[derive(Clone)]
 pub enum Node<Glyph: common::Glyph> {
     Glue(f32),
     Glyph {

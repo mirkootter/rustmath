@@ -2,6 +2,8 @@ use crate::common::{self, Color};
 use common::Family;
 
 mod layout_helper;
+mod wrapping;
+pub use wrapping::{LineBreakOptions, MeasuredMath};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccentKind {
@@ -154,7 +156,10 @@ impl<Glyph: common::Glyph> Node<Glyph> {
     }
 }
 
-pub struct MathList<Glyph: common::Glyph>(Vec<Node<Glyph>>);
+pub struct MathList<Glyph: common::Glyph> {
+    nodes: Vec<Node<Glyph>>,
+    hints: Vec<(usize, u16)>,
+}
 
 pub struct Atom<Glyph: common::Glyph> {
     pub atom_type: AtomType,
@@ -304,7 +309,7 @@ impl<G: common::Glyph> Field<G> {
     }
 
     pub(crate) fn grouped_atom_type(&self) -> Option<AtomType> {
-        if let Self::MathList(None, MathList(nodes), None) = self {
+        if let Self::MathList(None, MathList { nodes, .. }, None) = self {
             if let [Node::Atom(atom)] = nodes.as_slice() {
                 return Some(atom.atom_type.clone());
             }
@@ -318,7 +323,7 @@ impl<G: common::Glyph> Field<G> {
             Self::Symbol(_, ch @ '𝑗') => *ch = '𝚥',
             Self::Symbol(_, ch @ 'i') => *ch = 'ı',
             Self::Symbol(_, ch @ 'j') => *ch = 'ȷ',
-            Self::MathList(None, MathList(nodes), None) => {
+            Self::MathList(None, MathList { nodes, .. }, None) => {
                 if let [Node::Atom(atom)] = nodes.as_mut_slice() {
                     if atom.subscript.is_empty() && atom.superscript.is_empty() {
                         atom.nucleus.remove_letter_dot();
@@ -355,17 +360,33 @@ impl AtomType {
 
 pub struct Builder<Glyph: common::Glyph> {
     list: Vec<Node<Glyph>>,
+    hints: Vec<(usize, u16)>,
 }
 
 impl<Glyph: common::Glyph> Default for Builder<Glyph> {
     fn default() -> Self {
-        Self { list: Vec::new() }
+        Self {
+            list: Vec::new(),
+            hints: Vec::new(),
+        }
     }
 }
 
 impl<Glyph: common::Glyph> Builder<Glyph> {
     pub fn finish(self) -> MathList<Glyph> {
-        MathList(self.list)
+        MathList {
+            nodes: self.list,
+            hints: self.hints,
+        }
+    }
+
+    /// Allow a break before the next atom, overriding its default penalty.
+    /// Zero is preferred, not mandatory. Larger penalties discourage breaks.
+    pub fn break_before_next(&mut self, penalty: u16) {
+        let index = self.list.len();
+        if index > 0 {
+            self.hints.push((index, penalty));
+        }
     }
 
     pub fn add_atom(&mut self, atom: Atom<Glyph>) {
@@ -386,7 +407,7 @@ impl<Glyph: common::Glyph> Builder<Glyph> {
 
 impl<Glyph: common::Glyph> MathList<Glyph> {
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.nodes.is_empty()
     }
 
     fn normalize_binary_operators(list: &mut [Node<Glyph>]) {
@@ -424,7 +445,31 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         size: f32,
         style: Style,
     ) -> crate::layout::Node<Glyph> {
-        let mut list = self.0;
+        self.typeset(backend, size, style, false).single_line()
+    }
+
+    /// Measure once for repeated layout at different widths. Only the outer
+    /// list can break; scripts, fractions and delimited groups remain intact.
+    pub fn measure<B: common::FontBackend<Glyph = Glyph>>(
+        self,
+        backend: &B,
+        size: f32,
+        style: Style,
+    ) -> MeasuredMath<Glyph> {
+        self.typeset(backend, size, style, true)
+    }
+
+    fn typeset<B: common::FontBackend<Glyph = Glyph>>(
+        self,
+        backend: &B,
+        size: f32,
+        style: Style,
+        wrap: bool,
+    ) -> MeasuredMath<Glyph> {
+        let mut list = self.nodes;
+        let mut hints = self.hints.into_iter().peekable();
+        // Translation replaces the original symbols with positioned glyphs.
+        let mut symbols = Vec::new();
 
         let quad_size = backend.get_font(Family::Italic).em_size(size, style.into());
         let mu = quad_size / 18.0;
@@ -435,6 +480,12 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
         // Translate the nucleus for all atoms which have not been translated yet
         for node in &mut list {
             let Node::Atom(atom) = node;
+            if wrap {
+                symbols.push(match &atom.nucleus {
+                    Field::Symbol(_, ch) => Some(*ch),
+                    _ => None,
+                });
+            }
             let is_operator = matches!(atom.atom_type, AtomType::Op);
             let big = is_operator && style > Style::Text;
             let has_subscript = !atom.subscript.is_empty();
@@ -472,11 +523,12 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
 
         Self::normalize_binary_operators(&mut list);
 
+        let mut breaks = wrapping::Breaks::default();
         let mut nodes = Vec::new();
         nodes.reserve_exact(list.len() * 2);
         {
             let mut previous_atom_type = None::<AtomType>;
-            for node in &mut list {
+            for (index, node) in list.iter_mut().enumerate() {
                 let Node::Atom(atom) = node;
                 if let Some(width) = atom.explicit_space() {
                     nodes.push((0.0, crate::layout::Node::Glue(width)));
@@ -484,6 +536,7 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
                 }
 
                 let atom_type = &atom.atom_type;
+                let before_spacing = nodes.len();
 
                 let nucleus = atom.nucleus.take_translation();
                 let subscript = atom.subscript.take_translation().map(|(node, _)| node);
@@ -504,6 +557,20 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
                     }
                 }
 
+                if wrap {
+                    let mut hint = None;
+                    while let Some((_, penalty)) = hints.next_if(|(at, _)| *at <= index) {
+                        hint = Some(penalty);
+                    }
+                    breaks.visit(
+                        before_spacing,
+                        nodes.len(),
+                        previous_atom_type.as_ref(),
+                        atom_type,
+                        symbols[index],
+                        hint,
+                    );
+                }
                 previous_atom_type = Some(atom_type.clone());
 
                 let atom = if subscript.is_some() || superscript.is_some() {
@@ -527,7 +594,7 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
             }
         }
 
-        crate::layout::Node::new_hbox(nodes)
+        MeasuredMath::new(nodes, breaks, size)
     }
 }
 
@@ -602,7 +669,7 @@ impl<Glyph: common::Glyph> Field<Glyph> {
             }
             Field::MathList(left, list, right) => {
                 if let (None, [Node::Atom(atom)], None) =
-                    (left.as_ref(), list.0.as_mut_slice(), right.as_ref())
+                    (left.as_ref(), list.nodes.as_mut_slice(), right.as_ref())
                 {
                     if matches!(atom.atom_type, AtomType::Ord)
                         && atom.subscript.is_empty()
@@ -615,7 +682,7 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                     }
                 }
 
-                let taken_list = std::mem::replace(list, MathList(Vec::new()));
+                let taken_list = std::mem::replace(list, Builder::default().finish());
                 let content = taken_list.translate(backend, size, style);
                 let font = backend.get_font(Family::Italic);
                 let translation =
@@ -640,7 +707,7 @@ impl<Glyph: common::Glyph> Field<Glyph> {
                                 if matches!(kind, GridKind::Aligned) && column % 2 == 1 {
                                     // TeX inserts an empty ordinary atom before a right-hand cell
                                     // so a leading relation keeps its normal left-hand spacing.
-                                    cell.0.insert(
+                                    cell.nodes.insert(
                                         0,
                                         Node::Atom(Atom {
                                             atom_type: AtomType::Ord,

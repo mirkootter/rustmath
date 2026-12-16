@@ -18,6 +18,8 @@ mod test_scripts;
 mod test_spacing;
 #[cfg(all(feature = "svg", feature = "embedded-font"))]
 mod test_text;
+#[cfg(all(feature = "svg", feature = "embedded-font"))]
+mod test_wrapping;
 
 #[cfg(all(feature = "png", feature = "embedded-font"))]
 mod test_images;
