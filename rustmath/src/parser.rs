@@ -555,10 +555,19 @@ impl<Glyph: crate::common::Glyph> ParserImp<Glyph> {
     }
 }
 
-pub fn parse<G: crate::common::Glyph>(src: &str) -> Option<MathList<G>> {
-    let parser = ParserImp {
+fn math_parser<G: crate::common::Glyph>() -> ParserImp<G> {
+    ParserImp {
         family: Family::Italic,
         m: PhantomData,
-    };
-    parser.parse(src, &[]).ok().map(|r| r.1)
+    }
+}
+
+// Share Unicode classification, italic mapping and accent handling without
+// interpreting the character as TeX syntax.
+pub(crate) fn math_char<G: crate::common::Glyph>(ch: char) -> (AtomType, Field<G>) {
+    math_parser().handle_char(ch)
+}
+
+pub fn parse<G: crate::common::Glyph>(src: &str) -> Option<MathList<G>> {
+    math_parser().parse(src, &[]).ok().map(|r| r.1)
 }

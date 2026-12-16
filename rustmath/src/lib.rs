@@ -1,8 +1,11 @@
 pub mod backend;
 pub mod common;
+mod expression;
 pub mod layout;
 pub mod mathlist;
 pub mod parser;
+
+pub use expression::Math;
 
 #[cfg(test)]
 mod tests;

@@ -14,7 +14,7 @@ pub enum AccentKind {
     UnderDecoration,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimitPlacement {
     Display,
     AboveBelow,

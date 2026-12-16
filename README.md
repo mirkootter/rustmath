@@ -9,6 +9,50 @@ Features:
 * Renders PNG and SVG files, optionally with source included as metadata
 * Library, embeddable into any rust application
 
+## Building expressions in Rust
+
+Use `Math` to typeset an expression tree directly, without generating TeX:
+
+```rust
+use rustmath::{
+    backend::{opentype::FontBackend, svg::SvgRenderer},
+    mathlist::Style,
+    render_layout, Math,
+};
+
+let bound = Math::row(['i', '<', 'n']);
+let formula = Math::row([
+    Math::from('∑').subscript(bound),
+    Math::from('x').scripts(Some('i'.into()), Some('2'.into())),
+]);
+
+let font = FontBackend::<SvgRenderer>::default();
+let layout = formula.layout(&font, 24.0, Style::Display);
+let mut svg = String::new();
+render_layout(font, layout).unwrap().write(&[], &mut svg).unwrap();
+```
+
+Characters use automatic math spacing and letter styling. Use `Math::text("Nat.len")`
+for an upright name. Nested rows share spacing with their neighbors, while a row
+used as a script or fraction operand is grouped. `Math::to_math_list()` exposes
+the same lower-level representation as `parser::parse()`.
+
+### Inline SVG for the web
+
+Reuse one font backend across formulas. With `formula` and `font` as above:
+
+```rust
+let inline = font.render_inline(formula.to_math_list(), Style::Text);
+let svg = inline.svg;
+let baseline_from_top = inline.metrics.height; // em
+```
+
+Insert the SVG directly into HTML so it inherits CSS `color` and `font-size`.
+It has no padding or background. The SVG sets `vertical-align` to minus the
+depth; the total height is `metrics.height + metrics.depth`. Use `Style::Display`
+for stacked sum and product limits even inside a line. You can also pass a
+math list from `parser::parse` to `render_inline`.
+
 ## WebDemo
 Try it live at https://mirkootter.github.io/math-demo
 

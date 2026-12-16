@@ -203,6 +203,25 @@ impl Image {
             super::xml::write_escaped_string(meta_value, out)?;
             writeln!(out, "</metadata>")?;
         }
+        self.write_contents(out)?;
+        writeln!(out)
+    }
+
+    pub(super) fn write_inline(
+        &self,
+        metrics: &super::InlineMetrics,
+        out: &mut impl core::fmt::Write,
+    ) -> core::fmt::Result {
+        writeln!(
+            out,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}em\" height=\"{}em\" viewBox=\"0 0 {} {}\" fill=\"currentColor\" style=\"vertical-align:{}em;overflow:visible\">",
+            metrics.width, metrics.height + metrics.depth,
+            self.width, self.height, -metrics.depth
+        )?;
+        self.write_contents(out)
+    }
+
+    fn write_contents(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
         writeln!(
             out,
             "  <g transform=\"translate(0.0,{}) scale(1.0,-1.0)\">",
@@ -212,6 +231,6 @@ impl Image {
             elem.write(out)?;
         }
         writeln!(out, "  </g>")?;
-        writeln!(out, "</svg>")
+        write!(out, "</svg>")
     }
 }
