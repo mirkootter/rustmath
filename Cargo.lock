@@ -2283,6 +2283,7 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]

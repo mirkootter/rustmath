@@ -43,6 +43,20 @@ lines; separated endpoints revert to their normal size. TeX keeps its fixed
 delimiters by default. Override the outer list with
 `list.with_delimiter_sizing(DelimiterSizing::Automatic)` or `Fixed`.
 
+### Structural wrapping
+
+Mark a presentation unit with `.group()` and each operand with `.slot()`.
+For example, `Math::row([a.slot(), Math::text(" via "), b.slot()]).group()`
+can break before the connective even though it is ordinary text. Templates
+mark these boundaries automatically, in display order. They do not insert
+spacing or create boxes: the same atoms flow together on a wide line.
+
+The line breaker prefers outer boundaries, increases continuation indentation
+for nested groups, and can reduce indentation to keep an operand intact.
+Atom classes and delimiter nesting supply fallback opportunities for plain
+rows. Scripts, limits and fractions remain indivisible. Reflow uses the
+measured atoms and does not reshape the formula.
+
 ### Display templates
 
 `rustmath-template` is a standalone crate without font or rendering dependencies.
@@ -99,8 +113,8 @@ For other backends use `MathList::measure` followed by `MeasuredMath::layout`.
 The line breaker balances unused space against penalties for splitting at
 relations, binary operators, separators and inside ordinary parentheses.
 Use `expr.break_before(0)` to suggest an extra break, or `Math::Relation`
-for an indivisible named relation. Scripts, fractions, radicals and automatically
-sized delimiter groups stay intact. An indivisible run can exceed the requested
+for an indivisible named relation. Scripts, fractions, radicals and explicit
+`Math::delimited` groups stay intact. An indivisible run can exceed the requested
 width; check `metrics.width` when choosing a fallback.
 
 ## WebDemo

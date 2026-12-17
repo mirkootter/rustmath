@@ -166,6 +166,7 @@ pub enum DelimiterSizing {
 }
 
 pub struct MathList<Glyph: common::Glyph> {
+    structure: Vec<wrapping::Boundary>,
     nodes: Vec<Node<Glyph>>,
     hints: Vec<(usize, u16)>,
     sizing: DelimiterSizing,
@@ -369,6 +370,10 @@ impl AtomType {
 }
 
 pub struct Builder<Glyph: common::Glyph> {
+    structure: Vec<wrapping::Boundary>,
+    // End of the last operand in each open group. Only offer a break
+    // before literal material once we know it connects two operands.
+    groups: Vec<Option<usize>>,
     list: Vec<Node<Glyph>>,
     hints: Vec<(usize, u16)>,
 }
@@ -377,15 +382,43 @@ impl<Glyph: common::Glyph> Default for Builder<Glyph> {
     fn default() -> Self {
         Self {
             list: Vec::new(),
+            structure: Vec::new(),
+            groups: Vec::new(),
             hints: Vec::new(),
         }
     }
 }
 
 impl<Glyph: common::Glyph> Builder<Glyph> {
+    pub(crate) fn enter_group(&mut self) {
+        self.groups.push(None);
+    }
+
+    pub(crate) fn leave_group(&mut self) {
+        self.groups.pop();
+    }
+
+    pub(crate) fn slot_boundary(&mut self, start: bool) {
+        let index = self.list.len();
+        let level = self.groups.len();
+        let Some(previous) = self.groups.last_mut() else {
+            return;
+        };
+        if start {
+            self.structure.resize(index + 1, Default::default());
+            if let Some(end) = previous.take() {
+                self.structure[end].mark(level, false);
+            }
+            self.structure[index].mark(level, true);
+        } else {
+            *previous = Some(index);
+        }
+    }
+
     pub fn finish(self) -> MathList<Glyph> {
         MathList {
             nodes: self.list,
+            structure: self.structure,
             hints: self.hints,
             sizing: DelimiterSizing::Fixed,
         }
@@ -585,7 +618,11 @@ impl<Glyph: common::Glyph> MathList<Glyph> {
                         nodes.len(),
                         previous_atom_type.as_ref(),
                         atom_type,
-                        symbols[index],
+                        self.structure
+                            .get(index)
+                            .copied()
+                            .unwrap_or_default()
+                            .with_symbol(symbols[index]),
                         hint,
                     );
                 }

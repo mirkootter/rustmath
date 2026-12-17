@@ -27,13 +27,46 @@ struct Break {
     end: usize,
     resume: usize,
     penalty: f32,
+    depth: usize,
+}
+
+/// Several nested slots can begin or end at one atom. Keep the outermost
+/// boundary: breaking there leaves all the inner operands intact.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Boundary {
+    level: Option<usize>,
+    starts: bool,
+    ends: bool,
+    punctuation: bool,
+}
+
+impl Boundary {
+    pub(super) fn with_symbol(mut self, symbol: Option<char>) -> Self {
+        use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+        self.punctuation =
+            symbol.is_some_and(|ch| ch.general_category() == GeneralCategory::OtherPunctuation);
+        self
+    }
+
+    pub(super) fn mark(&mut self, level: usize, start: bool) {
+        if self.level.is_none_or(|old| level < old) {
+            *self = Self {
+                level: Some(level),
+                ..Self::default()
+            };
+        }
+        if self.level == Some(level) {
+            self.starts |= start;
+            self.ends |= !start;
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Breaks {
     points: Vec<Break>,
     depth: usize,
-    after_separator: Option<f32>,
+    after_punctuation: bool,
 }
 
 impl Breaks {
@@ -43,36 +76,39 @@ impl Breaks {
         resume: usize,
         previous: Option<&AtomType>,
         class: &AtomType,
-        symbol: Option<char>,
+        boundary: Boundary,
         hint: Option<u16>,
     ) {
         use AtomType::*;
-        let penalty = match (previous, class, symbol) {
-            (None | Some(Open | Bin | Rel), _, _) | (_, Close | Punct, _) => None,
-            (_, Rel, Some('→' | '⇒' | '⟹')) => Some(0.0),
-            (_, Rel, Some('↔' | '⇔' | '⟺')) => Some(10.0),
-            (_, Bin, Some('∧' | '∨')) => Some(30.0),
-            (_, Rel, Some('=' | '≡')) => Some(50.0),
-            (_, Rel, _) => Some(80.0),
-            (_, Bin, Some('+' | '−')) => Some(150.0),
-            (_, Bin, _) => Some(300.0),
-            _ => self.after_separator,
+        // Prefer a break before connecting material, after separators, or
+        // between adjacent operands. Splitting a prefix from its operand is
+        // a last resort, useful when a nested group nearly fills the line.
+        let depth = boundary.level.map_or(self.depth, |n| n.saturating_sub(1));
+        let punctuation = matches!(class, Ord) && boundary.punctuation;
+        let penalty = match (previous, class) {
+            (None, _) | (_, Close | Punct) => None,
+            _ if punctuation => None,
+            (Some(Open | Bin | Rel), _) => boundary.starts.then_some(850.0),
+            (_, Rel) => Some(30.0),
+            (_, Bin) => Some(170.0),
+            (Some(Punct), _) => Some(90.0),
+            _ if self.after_punctuation && boundary.starts => Some(90.0),
+            _ if boundary.ends => Some(130.0),
+            _ if boundary.starts => Some(420.0),
+            _ => None,
         };
         if let Some(penalty) = hint
             .map(f32::from)
-            .or_else(|| penalty.map(|p| p + 90.0 * self.depth as f32))
+            .or_else(|| penalty.map(|p| p + 200.0 * depth as f32))
         {
             self.points.push(Break {
                 end,
                 resume,
                 penalty,
+                depth,
             });
         }
-        self.after_separator = match symbol {
-            Some(',' | ';') => Some(220.0),
-            Some('.') => Some(110.0),
-            _ => None,
-        };
+        self.after_punctuation = punctuation;
         match class {
             Open => self.depth += 1,
             Close => self.depth = self.depth.saturating_sub(1),
@@ -137,22 +173,22 @@ impl<G: Glyph> MeasuredMath<G> {
             end: self.nodes.len(),
             resume: self.nodes.len(),
             penalty: 0.0,
+            depth: 0,
         });
         let last = points.len() - 1;
-        let indent = (options.continuation_indent.max(0.0) * self.em).min(width / 4.0);
-        let offset = |i: usize| {
+        let indent = options.continuation_indent.max(0.0) * self.em;
+        let preferred = |i: usize| {
             if i == 0 {
                 return 0.0;
             }
-            // Reduce indentation before allowing a single long run to overflow.
-            let run = advances[points[i + 1].end] - advances[points[i].resume];
-            indent.min((width - run).max(0.0))
+            (indent * (1.0 + points[i].depth as f32)).min(width / 3.0)
         };
         // Minimum total demerits to reach each break. A line costs 100,
         // plus its break penalty and squared relative slack. The final line
         // may be short. Only an indivisible run may exceed the measure.
         let mut costs = vec![f32::INFINITY; points.len()];
         let mut prev = vec![0; points.len()];
+        let mut offsets = vec![0.0; points.len()];
         costs[0] = 0.0;
         for j in 1..=last {
             for i in (0..j).rev() {
@@ -160,8 +196,11 @@ impl<G: Glyph> MeasuredMath<G> {
                 if monotone && natural > width && i + 1 != j {
                     break;
                 }
-                let used = natural + offset(i);
-                if used > width && i + 1 != j {
+                // Evaluate indentation per candidate line. A slightly smaller
+                // indent may keep an entire operand on the same line.
+                let offset = preferred(i).min((width - natural).max(0.0));
+                let used = natural + offset;
+                if natural > width && i + 1 != j {
                     continue;
                 }
                 let slack = if j == last {
@@ -169,10 +208,18 @@ impl<G: Glyph> MeasuredMath<G> {
                 } else {
                     (1.0 - used / width).max(0.0)
                 };
-                let cost = costs[i] + 100.0 + points[j].penalty + 400.0 * slack * slack;
+                let shrink = (preferred(i) - offset) / self.em;
+                let overflow = (natural - width).max(0.0) / self.em;
+                let cost = costs[i]
+                    + 100.0
+                    + points[j].penalty
+                    + 240.0 * slack * slack
+                    + 20.0 * shrink * shrink
+                    + 10000.0 * overflow;
                 if cost < costs[j] {
                     costs[j] = cost;
                     prev[j] = i;
+                    offsets[j] = offset;
                 }
             }
         }
@@ -194,7 +241,7 @@ impl<G: Glyph> MeasuredMath<G> {
                 }
             }
             let line = Node::new_hbox(nodes);
-            lines.push((offset(i), 0.0, line));
+            lines.push((offsets[j], 0.0, line));
             j = i;
         }
         lines.reverse();

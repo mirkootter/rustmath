@@ -101,6 +101,35 @@ fn prefers_implication_and_discards_only_boundary_glue() {
 }
 
 #[test]
+fn identical_connectors_follow_group_structure_and_indent_nested_slots() {
+    let font = FontBackend::<SvgRenderer>::default();
+    let template = crate::Template::parse("a @text{ via } b", &["a", "b"]).unwrap();
+    let join = |a, b| Math::instantiate(&template, vec![a, b]).unwrap();
+    let word = Math::text("term");
+    let pair = join(word.clone(), word.clone());
+    let width = |m: &Math| m.layout(&font, 20.0, Style::Display).advance(false);
+    let options = LineBreakOptions::new((width(&pair) + width(&Math::text(" via "))) / 20.0 + 0.1);
+    for (left, right) in [(word.clone(), pair.clone()), (pair.clone(), word.clone())] {
+        let expected = width(&left);
+        let measured = join(left, right)
+            .to_math_list()
+            .measure(&font, 20.0, Style::Display);
+        let Node::Positioned { children, .. } = measured.layout(options) else {
+            panic!()
+        };
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].2.advance(false), expected);
+    }
+    let expr = join(word, pair);
+    let measured = expr.to_math_list().measure(&font, 20.0, Style::Display);
+    let Node::Positioned { children, .. } = measured.layout(LineBreakOptions::new(6.0)) else {
+        panic!()
+    };
+    assert_eq!(children.len(), 3);
+    assert!(children[2].0 > children[1].0);
+}
+
+#[test]
 fn application_can_supply_a_break_between_ordinary_atoms() {
     let font = FontBackend::<SvgRenderer>::default();
     let expr = Math::row([Math::text("first"), Math::text("second").break_before(0)]);

@@ -18,6 +18,10 @@ use crate::{
 pub enum Math {
     /// A sequence with automatic math spacing. Nested rows flow together.
     Row(Vec<Math>),
+    /// A presentation unit. Nested groups prefer to break after their parents.
+    Group(Box<Math>),
+    /// An operand of a group, distinguished from its literal material.
+    Slot(Box<Math>),
     /// An optional line break before the enclosed expression.
     BreakBefore(u16, Box<Math>),
     /// A Unicode math symbol, including variables, digits and large operators.
@@ -59,7 +63,7 @@ impl Math {
         use rustmath_template::Item;
         fn lower(item: &Item, args: &mut [Option<Math>]) -> Math {
             match item {
-                Item::Argument(i) => args[*i].take().expect("validated argument"),
+                Item::Argument(i) => args[*i].take().expect("validated argument").slot(),
                 Item::Symbol(ch) => Math::Symbol(*ch),
                 Item::Text(s) => Math::Text(s.clone()),
                 Item::Relation(s) => Math::Relation(s.clone()),
@@ -78,7 +82,15 @@ impl Math {
             return None;
         }
         let mut args = arguments.into_iter().map(Some).collect::<Vec<_>>();
-        Some(lower(template.root(), &mut args))
+        Some(lower(template.root(), &mut args).group())
+    }
+
+    pub fn group(self) -> Self {
+        Self::Group(Box::new(self))
+    }
+
+    pub fn slot(self) -> Self {
+        Self::Slot(Box::new(self))
     }
 
     pub fn row(items: impl IntoIterator<Item = impl Into<Self>>) -> Self {
@@ -164,6 +176,16 @@ impl Math {
 
     fn append<G: Glyph>(&self, builder: &mut Builder<G>) {
         match self {
+            Self::Group(body) => {
+                builder.enter_group();
+                body.append(builder);
+                builder.leave_group();
+            }
+            Self::Slot(body) => {
+                builder.slot_boundary(true);
+                body.append(builder);
+                builder.slot_boundary(false);
+            }
             Self::BreakBefore(penalty, item) => {
                 builder.break_before_next(*penalty);
                 item.append(builder);
@@ -199,7 +221,7 @@ impl Math {
     fn field<G: Glyph>(&self) -> (AtomType, Field<G>) {
         use AtomType::*;
         match self {
-            Self::BreakBefore(_, item) => item.field(),
+            Self::BreakBefore(_, item) | Self::Slot(item) | Self::Group(item) => item.field(),
             Self::Symbol(ch) => parser::math_char(*ch),
             Self::Text(text) | Self::Relation(text) => (
                 if matches!(self, Self::Relation(_)) {
